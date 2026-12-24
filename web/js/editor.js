@@ -160,7 +160,7 @@ const SLASH_COMMANDS = [
   },
   {
     name: 'details',
-    short: 'dt',
+    short: 'de',
     desc: 'Collapsible block',
     build: () => ({
       insert: '<details>\n<summary>Title</summary>\n\n\n</details>',
@@ -226,9 +226,25 @@ const SLASH_COMMANDS = [
       return { insert: iso, cursorOffset: iso.length };
     },
   },
+  {
+    name: 'datetime',
+    short: 'dt',
+    desc: 'Now (YYYY-MM-DD HH:MM)',
+    build: () => {
+      const d = new Date();
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      return { insert: iso, cursorOffset: iso.length };
+    },
+  },
+  {
+    name: 'draw',
+    short: 'dr',
+    desc: 'Sketchpad canvas',
+    action: 'draw',
+  },
 ];
 
-function createSlashMenu(getView, isEnabled) {
+function createSlashMenu(getView, isEnabled, onAction) {
   const menuEl = document.getElementById('slash-menu');
   let active = false;
   let range = null; // { from, to }
@@ -246,8 +262,17 @@ function createSlashMenu(getView, isEnabled) {
   function applyCommand(cmd) {
     const view = getView();
     if (!view || !range || !cmd) return;
-    const { insert, cursorOffset, cursorEnd } = cmd.build();
     const { from, to } = range;
+    if (cmd.action) {
+      close();
+      view.dispatch({
+        changes: { from, to, insert: '' },
+        selection: { anchor: from },
+      });
+      onAction?.(cmd.action);
+      return;
+    }
+    const { insert, cursorOffset, cursorEnd } = cmd.build();
     close();
     view.dispatch({
       changes: { from, to, insert },
@@ -480,6 +505,7 @@ export function createEditor({
   onSaveAndQuit,
   onCommand,
   onNotify,
+  onOpenDraw,
 }) {
   if (onSave) vimCallbacks.onSave = onSave;
   if (onQuit) vimCallbacks.onQuit = onQuit;
@@ -633,7 +659,9 @@ export function createEditor({
   ];
 
   let view = null;
-  const slashMenu = createSlashMenu(() => view, () => slash);
+  const slashMenu = createSlashMenu(() => view, () => slash, (action) => {
+    if (action === 'draw') onOpenDraw?.();
+  });
 
   const slashKeymap = Prec.highest(
     keymap.of([

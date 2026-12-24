@@ -29,6 +29,15 @@
   --shadow: 0 12px 36px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
   --code-bg: rgba(24, 24, 27, 0.045);
 
+  /* Sketchpad theme tokens */
+  --canvas-bg: #FFFFFF;
+  --canvas-grid: rgba(24, 24, 27, 0.14);
+  --canvas-input-bg: rgba(255, 255, 255, 0.92);
+  --swatch-ink: #18181B;
+  --swatch-blue: #2F5D8A;
+  --swatch-gray: #71717A;
+  --swatch-red: #B42318;
+
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -49,6 +58,13 @@
     --selection: rgba(106, 155, 199, 0.30);
     --shadow: 0 16px 44px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
     --code-bg: rgba(255, 255, 255, 0.06);
+    --canvas-bg: #1B1B1F;
+    --canvas-grid: rgba(255, 255, 255, 0.12);
+    --canvas-input-bg: rgba(27, 27, 31, 0.92);
+    --swatch-ink: #E4E4E7;
+    --swatch-blue: #6A9BC7;
+    --swatch-gray: #A1A1AA;
+    --swatch-red: #F97066;
   }
 }
 
@@ -68,6 +84,13 @@
   --selection: rgba(106, 155, 199, 0.30);
   --shadow: 0 16px 44px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
   --code-bg: rgba(255, 255, 255, 0.06);
+  --canvas-bg: #1B1B1F;
+  --canvas-grid: rgba(255, 255, 255, 0.12);
+  --canvas-input-bg: rgba(27, 27, 31, 0.92);
+  --swatch-ink: #E4E4E7;
+  --swatch-blue: #6A9BC7;
+  --swatch-gray: #A1A1AA;
+  --swatch-red: #F97066;
 }
 
 body[data-font="serif"] {

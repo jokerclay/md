@@ -48,6 +48,56 @@
     </section>
   </main>
 
+  <!-- Minimalist sketchpad modal (/draw or /dr) -->
+  <div class="draw-backdrop" id="draw-backdrop" hidden>
+    <div class="draw-modal" role="dialog" aria-modal="true" aria-label="Sketchpad">
+      <div class="draw-toolbar">
+        <div class="draw-group">
+          <button type="button" class="draw-btn" data-draw-tool="select" title="Select & move">Select</button>
+          <button type="button" class="draw-btn is-active" data-draw-tool="pen">Pen</button>
+          <button type="button" class="draw-btn" data-draw-tool="line">Line</button>
+          <button type="button" class="draw-btn" data-draw-tool="arrow">Arrow</button>
+          <button type="button" class="draw-btn" data-draw-tool="rect">Rect</button>
+          <button type="button" class="draw-btn" data-draw-tool="circle">Circle</button>
+          <button type="button" class="draw-btn" data-draw-tool="text">Text</button>
+          <button type="button" class="draw-btn" data-draw-tool="eraser">Eraser</button>
+          <button type="button" class="draw-btn" data-draw-tool="pan" title="Pan canvas (or hold Space)">Pan</button>
+        </div>
+        <div class="draw-group">
+          <button type="button" class="draw-swatch is-active" data-draw-color="#18181B" style="background:var(--swatch-ink)" title="Ink"></button>
+          <button type="button" class="draw-swatch" data-draw-color="#2F5D8A" style="background:var(--swatch-blue)" title="Steel blue"></button>
+          <button type="button" class="draw-swatch" data-draw-color="#71717A" style="background:var(--swatch-gray)" title="Gray"></button>
+          <button type="button" class="draw-swatch" data-draw-color="#B42318" style="background:var(--swatch-red)" title="Red"></button>
+        </div>
+        <div class="draw-group">
+          <button type="button" class="draw-btn is-active" data-draw-width="2" title="Fine stroke / 16px text">Fine</button>
+          <button type="button" class="draw-btn" data-draw-width="4" title="Medium stroke / 22px text">Med</button>
+        </div>
+        <div class="draw-group">
+          <button type="button" class="draw-btn" id="draw-grid" title="Toggle dot grid (not exported)">Grid</button>
+          <button type="button" class="draw-btn" id="draw-undo" title="Undo (Ctrl/Cmd+Z)">Undo</button>
+          <button type="button" class="draw-btn" id="draw-redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+          <button type="button" class="draw-btn" id="draw-clear" title="Clear canvas">Clear</button>
+          <button type="button" class="draw-btn" id="draw-max" title="Maximize / Restore">Max</button>
+        </div>
+      </div>
+      <div class="draw-stage" id="draw-stage">
+        <div class="draw-canvas-wrap" id="draw-canvas-wrap">
+          <canvas id="draw-canvas"></canvas>
+          <input type="text" class="draw-text-input" id="draw-text-input" hidden autocomplete="off" spellcheck="false" />
+        </div>
+      </div>
+      <div class="draw-footer">
+        <span class="draw-hint">Space+drag pan · Ctrl+wheel zoom · Shift constrain · Ctrl+Enter insert · Esc cancel</span>
+        <div class="draw-actions">
+          <button type="button" class="draw-btn" id="draw-zoom-reset" title="Reset view (100%)">100%</button>
+          <button type="button" class="draw-btn" id="draw-cancel">Cancel</button>
+          <button type="button" class="draw-btn draw-btn-primary" id="draw-insert">Insert</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Minimalist file picker -->
   <div class="picker-backdrop" id="picker-backdrop" hidden>
     <div class="picker" role="dialog" aria-modal="true" aria-label="Open file">

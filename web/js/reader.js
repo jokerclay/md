@@ -41,6 +41,11 @@ export function renderReading(container, markdownText) {
     const raw = img.getAttribute('src');
     if (raw) {
       img.setAttribute('src', assetUrl(raw));
+      if (/\.svg(?:[?#]|$)/i.test(raw) && !/^(https?:|data:)/i.test(raw.trim())) {
+        img.dataset.rawSrc = raw.trim();
+        img.classList.add('is-svg-sketch');
+        img.title = 'Double-click to edit sketch';
+      }
     }
   }
 

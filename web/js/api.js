@@ -63,9 +63,10 @@ export async function fetchDoc() {
   return res.json();
 }
 
-export async function uploadImage(blob) {
+export async function uploadImage(blob, existingRelPath = '') {
   const mime = blob.type || 'image/png';
-  const res = await fetch('/api/asset', {
+  const qs = existingRelPath ? `?path=${encodeURIComponent(existingRelPath)}` : '';
+  const res = await fetch(`/api/asset${qs}`, {
     method: 'POST',
     headers: {
       'X-MD-Token': SESSION_TOKEN,

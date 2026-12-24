@@ -177,6 +177,7 @@ fn main() {
             reader_js: include_str!("../web/js/reader.js"),
             api_js: include_str!("../web/js/api.js"),
             ui_js: include_str!("../web/js/ui.js"),
+            draw_js: include_str!("../web/js/draw.js"),
             codemirror_js: include_str!("../third_party/codemirror.bundle.js"),
             marked_js: include_str!("../third_party/marked.min.js"),
         },

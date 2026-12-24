@@ -24,6 +24,7 @@ pub struct StaticAssets {
     pub reader_js: &'static str,
     pub api_js: &'static str,
     pub ui_js: &'static str,
+    pub draw_js: &'static str,
     pub codemirror_js: &'static str,
     pub marked_js: &'static str,
 }
@@ -134,6 +135,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
         ("GET", "/js/reader.js") => write_static(&mut stream, "text/javascript; charset=utf-8", ctx.assets.reader_js),
         ("GET", "/js/api.js") => write_static(&mut stream, "text/javascript; charset=utf-8", ctx.assets.api_js),
         ("GET", "/js/ui.js") => write_static(&mut stream, "text/javascript; charset=utf-8", ctx.assets.ui_js),
+        ("GET", "/js/draw.js") => write_static(&mut stream, "text/javascript; charset=utf-8", ctx.assets.draw_js),
         ("GET", "/third_party/codemirror.bundle.js") => {
             write_static(&mut stream, "text/javascript; charset=utf-8", ctx.assets.codemirror_js)
         }
@@ -210,7 +212,7 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             if !check_token(&headers, query, &ctx.token) {
                 return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
             }
-            handle_upload_asset(&mut stream, ctx, &headers, &body)
+            handle_upload_asset(&mut stream, ctx, query, &headers, &body)
         }
         ("GET", p) if p.starts_with("/asset/") => {
             if !check_token(&headers, query, &ctx.token) {
@@ -504,6 +506,7 @@ fn handle_put_doc(stream: &mut TcpStream, ctx: &ServerContext, body: &[u8]) -> s
 fn handle_upload_asset(
     stream: &mut TcpStream,
     ctx: &ServerContext,
+    query: &str,
     headers: &HashMap<String, String>,
     body: &[u8],
 ) -> std::io::Result<()> {
@@ -534,6 +537,33 @@ fn handle_upload_asset(
         let guard = ctx.doc.lock().unwrap();
         guard.base_dir.clone()
     };
+
+    // Optional in-place overwrite for re-editing an existing SVG sketch
+    if let Some(existing_rel) = query_param(query, "path").filter(|s| !s.trim().is_empty()) {
+        let cleaned = existing_rel.trim().trim_start_matches("./");
+        if let Some(safe_target) = resolve_safe_asset(&base_dir, cleaned) {
+            if safe_target
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.eq_ignore_ascii_case("svg"))
+                .unwrap_or(false)
+                && ext == "svg"
+            {
+                return match atomic_write_bytes(&safe_target, body) {
+                    Ok(()) => {
+                        let rel = format!("./{}", cleaned.replace('\\', "/"));
+                        let json = format!(r#"{{"ok":true,"path":{}}}"#, json_string(&rel));
+                        write_json(stream, "200 OK", &json)
+                    }
+                    Err(e) => {
+                        let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+                        write_json(stream, "500 Internal Server Error", &json)
+                    }
+                };
+            }
+        }
+        return write_json(stream, "400 Bad Request", r#"{"error":"invalid target asset path"}"#);
+    }
     let assets_dir = base_dir.join("assets");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

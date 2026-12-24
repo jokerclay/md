@@ -1,7 +1,8 @@
-import { fetchConfig, fetchDoc, saveDoc, openFileOnServer, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
+import { fetchConfig, fetchDoc, saveDoc, openFileOnServer, assetUrl, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
 import { createEditor } from './editor.js';
 import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
 import { showToast, renderOutline, createCommandPalette, createFilePicker, attachExAutocomplete } from './ui.js';
+import { createSketchpad } from './draw.js';
 
 const PREF_KEY = 'md_edit_prefs_v1';
 
@@ -28,6 +29,7 @@ const state = {
 
 let editor = null;
 let filePicker = null;
+let sketchpad = null;
 let typingTimer = null;
 let renderTimer = null;
 let syncLock = null;
@@ -432,6 +434,7 @@ async function handleOpenFile(filePath, create = false) {
 function getCommands() {
   return [
     { label: 'Open File…', hint: 'Ctrl/Cmd+O', run: () => filePicker?.open(currentDocDir()) },
+    { label: 'Sketch / Draw…', hint: '/draw', run: () => sketchpad?.open() },
     { label: 'Save', hint: 'Ctrl/Cmd+S', run: () => handleSave() },
     { label: 'Mode: Edit (Split)', hint: 'Ctrl/Cmd+E', run: () => setMode('edit') },
     { label: 'Mode: Read', hint: 'Ctrl/Cmd+E', run: () => setMode('read') },
@@ -484,6 +487,59 @@ async function init() {
     },
     onNotify: (msg) => showToast(msg),
   });
+  sketchpad = createSketchpad({
+    onInsert: (snippet, meta) => {
+      if (meta?.updated) {
+        // Cache-bust the updated SVG in preview & Read mode
+        const bust = `&v=${Date.now()}`;
+        for (const img of document.querySelectorAll('img.is-svg-sketch')) {
+          if (img.dataset.rawSrc === meta.relPath) {
+            img.src = assetUrl(meta.relPath) + bust;
+          }
+        }
+        showToast('Sketch updated');
+        editor?.view.focus();
+        return;
+      }
+      if (!editor) return;
+      const sel = editor.view.state.selection.main;
+      editor.view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: snippet },
+        selection: { anchor: sel.from + snippet.length },
+        scrollIntoView: true,
+      });
+      editor.view.focus();
+      showToast('Sketch inserted');
+    },
+    onNotify: (msg) => showToast(msg),
+  });
+
+  // Double-click any embedded .svg sketch in Preview or Read mode to re-edit it
+  document.getElementById('reader-host').addEventListener('dblclick', async (e) => {
+    const img = e.target.closest('img.is-svg-sketch');
+    if (!img || !img.dataset.rawSrc) return;
+    e.preventDefault();
+    const relPath = img.dataset.rawSrc;
+    try {
+      const res = await fetch(`${assetUrl(relPath)}&v=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to load sketch');
+      const svgText = await res.text();
+      const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+      const meta = doc.querySelector('metadata#md-sketch-data');
+      if (!meta || !meta.textContent) {
+        showToast('Not an editable md sketch');
+        return;
+      }
+      const parsed = JSON.parse(meta.textContent);
+      if (!Array.isArray(parsed.elements)) {
+        showToast('Invalid sketch metadata');
+        return;
+      }
+      sketchpad.open({ relPath, elements: parsed.elements });
+    } catch (err) {
+      showToast(err.message || 'Cannot open sketch for editing');
+    }
+  });
   attachExAutocomplete();
 
   let serverCfg = { hasFile: false };
@@ -531,6 +587,7 @@ async function init() {
     onSaveAndQuit: () => handleSaveAndQuit(),
     onCommand: (name, arg) => handleExCommand(name, arg),
     onNotify: (msg) => showToast(msg),
+    onOpenDraw: () => sketchpad?.open(),
     onVimModeChange: (subMode) => {
       state.vimSubMode = subMode || 'normal';
       updateVimBadge();
