@@ -7,6 +7,7 @@ pub struct DocState {
     pub file_path: Option<PathBuf>,
     pub base_dir: PathBuf,
     pub launch_dir: PathBuf,
+    pub default_name: String,
     pub last_mtime_ms: Option<u64>,
 }
 
@@ -26,11 +27,22 @@ impl DocState {
             Some(p) => Some(make_absolute(&p)?),
             None => None,
         };
+        let default_name = if abs_file.is_none() {
+            let candidate = launch_dir.join("Untitled.md");
+            if candidate.exists() {
+                next_available_name(&candidate)
+            } else {
+                "Untitled.md".to_string()
+            }
+        } else {
+            "Untitled.md".to_string()
+        };
         let last_mtime_ms = abs_file.as_deref().and_then(file_mtime_ms);
         Ok(Self {
             file_path: abs_file,
             base_dir,
             launch_dir,
+            default_name,
             last_mtime_ms,
         })
     }
@@ -40,17 +52,37 @@ impl DocState {
             Some(p) => p
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Untitled.md".to_string()),
-            None => "Untitled.md".to_string(),
+                .unwrap_or_else(|| self.default_name.clone()),
+            None => self.default_name.clone(),
         }
     }
 
     pub fn display_path(&self) -> String {
         match &self.file_path {
             Some(p) => p.to_string_lossy().into_owned(),
-            None => self.base_dir.join("Untitled.md").to_string_lossy().into_owned(),
+            None => self.base_dir.join(&self.default_name).to_string_lossy().into_owned(),
         }
     }
+}
+
+pub fn next_available_name(target: &Path) -> String {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "note".to_string());
+    let ext = target
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+
+    for n in 1..=9999 {
+        let candidate_name = format!("{}-{}{}", stem, n, ext);
+        if !parent.join(&candidate_name).exists() {
+            return candidate_name;
+        }
+    }
+    format!("{}-new{}", stem, ext)
 }
 
 pub fn make_absolute(path: &Path) -> io::Result<PathBuf> {

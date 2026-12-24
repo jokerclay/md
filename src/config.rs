@@ -1,11 +1,12 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::file_io::json_string;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub has_file: bool,
+    pub source_path: Option<PathBuf>,
     pub theme: String,
     pub font: String,
     pub mode: String,
@@ -25,6 +26,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             has_file: false,
+            source_path: None,
             theme: "auto".to_string(),
             font: "sans".to_string(),
             mode: "edit".to_string(),
@@ -43,20 +45,39 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn exe_conf_path() -> Option<std::path::PathBuf> {
+    pub fn exe_conf_path() -> Option<PathBuf> {
         std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("md.conf")))
     }
 
-    pub fn load_next_to_exe() -> Self {
-        let Some(conf_path) = Self::exe_conf_path() else {
-            return Self::default();
-        };
-        if !conf_path.is_file() {
-            return Self::default();
+    pub fn user_conf_path() -> Option<PathBuf> {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            if !xdg.is_empty() {
+                return Some(PathBuf::from(xdg).join("md").join("md.conf"));
+            }
         }
-        Self::load_from_path(&conf_path)
+        let home = std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))?;
+        if home.is_empty() {
+            return None;
+        }
+        Some(PathBuf::from(home).join(".config").join("md").join("md.conf"))
+    }
+
+    /// Lookup order: 1) portable md.conf next to executable, 2) ~/.config/md/md.conf
+    pub fn load() -> Self {
+        if let Some(exe_conf) = Self::exe_conf_path() {
+            if exe_conf.is_file() {
+                return Self::load_from_path(&exe_conf);
+            }
+        }
+        if let Some(user_conf) = Self::user_conf_path() {
+            if user_conf.is_file() {
+                return Self::load_from_path(&user_conf);
+            }
+        }
+        Self::default()
     }
 
     pub fn load_from_path(path: &Path) -> Self {
@@ -69,6 +90,7 @@ impl Config {
             }
         };
         cfg.has_file = true;
+        cfg.source_path = Some(path.to_path_buf());
 
         for (idx, raw_line) in content.lines().enumerate() {
             let line_no = idx + 1;
@@ -164,7 +186,7 @@ impl Config {
 
     pub fn to_conf_string(&self) -> String {
         format!(
-            "# md.conf — Place this file next to md.exe\n\
+            "# md.conf — Search order: <exe_dir>/md.conf, then ~/.config/md/md.conf\n\
 # Priority: CLI flags (--port / --no-open) > md.conf > built-in defaults\n\n\
 theme = {}          # auto | light | dark\n\
 font = {}           # sans | serif\n\

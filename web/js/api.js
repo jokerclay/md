@@ -49,6 +49,18 @@ export async function fetchFs(dir = '') {
   return data;
 }
 
+export async function newDraftOnServer() {
+  const res = await fetch('/api/new', {
+    method: 'POST',
+    headers: { 'X-MD-Token': SESSION_TOKEN },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to create draft (${res.status})`);
+  }
+  return data;
+}
+
 export async function openFileOnServer(path, create = false) {
   const res = await fetch('/api/open', {
     method: 'POST',

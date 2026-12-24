@@ -18,7 +18,7 @@ use http::{serve, ServerContext, StaticAssets};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
-    let mut cfg = Config::load_next_to_exe();
+    let mut cfg = Config::load();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let no_args = args.is_empty();
     let mut port_override: Option<u16> = None;
@@ -102,13 +102,25 @@ fn main() {
     }
 
     if init_config {
-        let Some(conf_path) = Config::exe_conf_path() else {
-            eprintln!("md: failed to determine executable directory");
+        if let Some(exe_conf) = Config::exe_conf_path() {
+            if exe_conf.exists() {
+                eprintln!("md: config already exists at {}", exe_conf.display());
+                std::process::exit(1);
+            }
+        }
+        let Some(conf_path) = Config::user_conf_path().or_else(Config::exe_conf_path) else {
+            eprintln!("md: failed to determine config directory");
             std::process::exit(1);
         };
         if conf_path.exists() {
             eprintln!("md: config already exists at {}", conf_path.display());
             std::process::exit(1);
+        }
+        if let Some(parent) = conf_path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("md: failed to create {}: {}", parent.display(), e);
+                std::process::exit(1);
+            }
         }
         if let Err(e) = std::fs::write(&conf_path, Config::default_template()) {
             eprintln!("md: failed to write {}: {}", conf_path.display(), e);
@@ -119,13 +131,11 @@ fn main() {
     }
 
     if dump_config {
-        let source = if cfg.has_file {
-            Config::exe_conf_path()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "md.conf".to_string())
-        } else {
-            "built-in defaults".to_string()
-        };
+        let source = cfg
+            .source_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "built-in defaults".to_string());
         println!("# source: {}", source);
         print!("{}", cfg.to_conf_string());
         return;
@@ -237,7 +247,7 @@ USAGE:
 OPTIONS:
     --port <PORT>    Port to bind on 127.0.0.1 (default: random)
     --no-open        Do not automatically open the browser
-    --init-config    Generate default md.conf next to md.exe
+    --init-config    Generate default ~/.config/md/md.conf
     --dump-config    Print effective current configuration
     --debug          Log editor/Vim debug events to terminal
     -v, --version    Print version information

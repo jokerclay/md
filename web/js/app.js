@@ -1,4 +1,4 @@
-import { fetchConfig, fetchDoc, saveDoc, openFileOnServer, assetUrl, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
+import { fetchConfig, fetchDoc, saveDoc, newDraftOnServer, openFileOnServer, assetUrl, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
 import { createEditor } from './editor.js';
 import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
 import { showToast, renderOutline, createCommandPalette, createFilePicker, createFuzzyFinder, attachExAutocomplete } from './ui.js';
@@ -31,6 +31,9 @@ let editor = null;
 let filePicker = null;
 let fuzzyFinder = null;
 let sketchpad = null;
+let buffers = [];
+let activeBufId = null;
+let nextBufId = 1;
 let typingTimer = null;
 let renderTimer = null;
 let syncLock = null;
@@ -235,11 +238,15 @@ function setupScrollSync() {
 }
 
 async function handleQuit(force = false) {
-  if (state.dirty && !force) {
-    showToast('Unsaved changes — use :w, :wq, or :q!', 2400);
+  saveActiveBufferSnapshot();
+  const dirtyBuffers = buffers.filter((b) => b.dirty);
+  if (dirtyBuffers.length && !force) {
+    const names = dirtyBuffers.map((b) => b.name).join(', ');
+    showToast(`Unsaved buffer(s): ${names} — use :w, :ls, or :q!`, 3200);
     return;
   }
   state.dirty = false;
+  buffers.forEach((b) => { b.dirty = false; });
   showToast('Closed');
   await quitServer();
   window.close();
@@ -247,9 +254,15 @@ async function handleQuit(force = false) {
 
 async function handleSaveAndQuit() {
   const saved = await handleSave();
-  if (saved) {
-    await handleQuit(true);
+  if (!saved) return;
+  saveActiveBufferSnapshot();
+  const otherDirty = buffers.filter((b) => b.dirty && b.id !== activeBufId);
+  if (otherDirty.length) {
+    const names = otherDirty.map((b) => b.name).join(', ');
+    showToast(`Saved, but other unsaved buffer(s): ${names} (:ls or :q!)`, 3200);
+    return;
   }
+  await handleQuit(true);
 }
 
 async function handleSave({ force = false, saveAsOverride = '' } = {}) {
@@ -277,6 +290,7 @@ async function handleSave({ force = false, saveAsOverride = '' } = {}) {
     if (res.data.name) state.name = res.data.name;
     if (res.data.path) state.path = res.data.path;
     if (res.data.hasPath) state.hasPath = true;
+    saveActiveBufferSnapshot();
     try {
       localStorage.removeItem(draftKey());
     } catch {
@@ -394,6 +408,21 @@ function handleExCommand(name, arg) {
     case 'find':
       fuzzyFinder?.open();
       break;
+    case 'buffers':
+      window.dispatchEvent(new CustomEvent('md:open-buffers'));
+      break;
+    case 'bnext':
+      cycleBuffer(1);
+      break;
+    case 'bprev':
+      cycleBuffer(-1);
+      break;
+    case 'bdelete':
+      closeCurrentBuffer(arg === '!');
+      break;
+    case 'new':
+      createNewBuffer();
+      break;
     case 'noh':
       showToast('Highlight cleared', 1200);
       break;
@@ -406,39 +435,144 @@ function currentDocDir() {
   return idx >= 0 ? state.path.slice(0, idx) : '';
 }
 
-async function handleOpenFile(filePath, create = false) {
-  if (state.dirty) {
-    const proceed = window.confirm('You have unsaved changes. Discard them and open another file?');
-    if (!proceed) return;
-  }
-  try {
-    const data = await openFileOnServer(filePath, create);
-    state.name = data.name || 'Untitled.md';
-    state.path = data.path || filePath;
-    state.hasPath = true;
-    state.mtimeMs = data.mtimeMs ?? null;
-    state.savedContent = data.content || '';
-    state.dirty = false;
-    editor.setValue(state.savedContent);
+function saveActiveBufferSnapshot() {
+  if (!editor || activeBufId == null) return;
+  const cur = buffers.find((b) => b.id === activeBufId);
+  if (!cur) return;
+  cur.content = editor.getValue();
+  cur.savedContent = state.savedContent;
+  cur.dirty = state.dirty;
+  cur.name = state.name;
+  cur.path = state.path;
+  cur.hasPath = state.hasPath;
+  cur.mtimeMs = state.mtimeMs;
+  cur.cursorPos = editor.view.state.selection.main.head;
+}
+
+async function activateBuffer(buf) {
+  if (!buf || !editor) return;
+  saveActiveBufferSnapshot();
+
+  // Keep Rust backend file_path / base_dir in sync with the active buffer
+  if (buf.hasPath && buf.path) {
     try {
-      localStorage.removeItem(draftKey());
+      await openFileOnServer(buf.path, false);
+    } catch {
+      // File may have been moved externally; still show buffer content safely
+    }
+  } else {
+    try {
+      await newDraftOnServer();
     } catch {
       // ignore
     }
-    refreshPreview(true);
-    updateOutline(0);
-    updateHud();
+  }
+
+  activeBufId = buf.id;
+  state.name = buf.name;
+  state.path = buf.path;
+  state.hasPath = buf.hasPath;
+  state.mtimeMs = buf.mtimeMs;
+  state.savedContent = buf.savedContent;
+  state.dirty = buf.dirty;
+
+  editor.setValue(buf.content);
+  const clamped = Math.max(0, Math.min(buf.cursorPos || 0, editor.view.state.doc.length));
+  editor.view.dispatch({ selection: { anchor: clamped }, scrollIntoView: true });
+  refreshPreview(true);
+  updateOutline(clamped);
+  updateHud();
+  editor.view.focus();
+}
+
+async function createNewBuffer() {
+  saveActiveBufferSnapshot();
+  const data = await newDraftOnServer().catch(() => null);
+  const name = data?.name || 'Untitled.md';
+  const path = data?.path || '';
+  const buf = {
+    id: nextBufId++,
+    name,
+    path,
+    hasPath: false,
+    content: '',
+    savedContent: '',
+    mtimeMs: null,
+    dirty: false,
+    cursorPos: 0,
+  };
+  buffers.push(buf);
+  await activateBuffer(buf);
+  showToast(`New buffer: ${buf.name}`);
+}
+
+function cycleBuffer(step) {
+  if (buffers.length <= 1) {
+    showToast('Only 1 buffer open', 1200);
+    return;
+  }
+  const idx = buffers.findIndex((b) => b.id === activeBufId);
+  const next = buffers[(idx + step + buffers.length) % buffers.length];
+  activateBuffer(next);
+}
+
+async function closeCurrentBuffer(force = false) {
+  const idx = buffers.findIndex((b) => b.id === activeBufId);
+  if (idx === -1) return;
+  const cur = buffers[idx];
+  if (state.dirty && !force) {
+    const ok = window.confirm(`Buffer "${cur.name}" has unsaved changes. Close anyway?`);
+    if (!ok) return;
+  }
+  buffers.splice(idx, 1);
+  if (!buffers.length) {
+    await createNewBuffer();
+    return;
+  }
+  const next = buffers[Math.min(idx, buffers.length - 1)];
+  activeBufId = null; // avoid saving deleted buffer snapshot
+  await activateBuffer(next);
+}
+
+async function handleOpenFile(filePath, create = false) {
+  saveActiveBufferSnapshot();
+
+  // Reuse existing buffer if this path is already open
+  const existing = buffers.find(
+    (b) => b.hasPath && b.path && b.path.toLowerCase() === filePath.toLowerCase()
+  );
+  if (existing) {
+    await activateBuffer(existing);
+    showToast(`Switched to ${existing.name}`);
+    return;
+  }
+
+  try {
+    const data = await openFileOnServer(filePath, create);
+    const buf = {
+      id: nextBufId++,
+      name: data.name || 'Untitled.md',
+      path: data.path || filePath,
+      hasPath: true,
+      content: data.content || '',
+      savedContent: data.content || '',
+      mtimeMs: data.mtimeMs ?? null,
+      dirty: false,
+      cursorPos: 0,
+    };
+    buffers.push(buf);
+    await activateBuffer(buf);
     showToast(data.exists ? `Opened ${state.name}` : `New file: ${state.name}`);
-    editor.view.focus();
   } catch (err) {
     showToast(err.message || 'Failed to open file', 2800);
   }
 }
 
 function getCommands() {
-  return [
+  const cmds = [
     { label: 'Find File…', hint: 'Ctrl/Cmd+P', run: () => fuzzyFinder?.open() },
     { label: 'Open File…', hint: 'Ctrl/Cmd+O', run: () => filePicker?.open(currentDocDir()) },
+    { label: 'New Draft', hint: ':new', run: () => createNewBuffer() },
     { label: 'Sketch / Draw…', hint: '/draw', run: () => sketchpad?.open() },
     { label: 'Save', hint: 'Ctrl/Cmd+S', run: () => handleSave() },
     { label: 'Mode: Edit (Split)', hint: 'Ctrl/Cmd+E', run: () => setMode('edit') },
@@ -455,14 +589,6 @@ function getCommands() {
         showToast('Exported HTML');
       },
     },
-    // {
-    //   label: 'Print / Save as PDF',
-    //   hint: 'Ctrl/Cmd+P',
-    //   run: () => {
-    //     if (state.mode !== 'read') setMode('read');
-    //     setTimeout(() => window.print(), 80);
-    //   },
-    // },
     {
       label: 'Copy Markdown',
       hint: '',
@@ -472,6 +598,22 @@ function getCommands() {
       },
     },
   ];
+
+  // Append open buffers so switching between drafts & files is effortless
+  if (buffers.length > 1) {
+    saveActiveBufferSnapshot();
+    buffers.forEach((b, idx) => {
+      const mark = b.id === activeBufId ? '● ' : '';
+      const dirty = b.dirty ? ' [unsaved]' : '';
+      cmds.unshift({
+        label: `Buffer ${idx + 1}: ${mark}${b.name}${dirty}`,
+        hint: b.id === activeBufId ? 'active' : ':b',
+        run: () => activateBuffer(b),
+      });
+    });
+  }
+
+  return cmds;
 }
 
 async function init() {
@@ -583,7 +725,22 @@ async function init() {
 
   state.dirty = initialContent !== state.savedContent;
 
+  const initialBuf = {
+    id: nextBufId++,
+    name: state.name,
+    path: state.path,
+    hasPath: state.hasPath,
+    content: initialContent,
+    savedContent: state.savedContent,
+    mtimeMs: state.mtimeMs,
+    dirty: state.dirty,
+    cursorPos: 0,
+  };
+  buffers = [initialBuf];
+  activeBufId = initialBuf.id;
+
   window.addEventListener('md:open-palette', () => palette.open());
+  window.addEventListener('md:open-buffers', () => palette.open());
 
   editor = createEditor({
     container: document.getElementById('editor-host'),
@@ -699,6 +856,16 @@ async function init() {
       handleExCommand('palette', arg);
     } else if (cmd === 'fi' || cmd === 'find') {
       handleExCommand('find', arg);
+    } else if (cmd === 'ls' || cmd === 'buf' || cmd === 'buffers') {
+      handleExCommand('buffers', arg);
+    } else if (cmd === 'bn' || cmd === 'bnext') {
+      handleExCommand('bnext', arg);
+    } else if (cmd === 'bp' || cmd === 'bprev') {
+      handleExCommand('bprev', arg);
+    } else if (cmd === 'bd' || cmd === 'bdelete') {
+      handleExCommand('bdelete', force ? '!' : arg);
+    } else if (cmd === 'new') {
+      handleExCommand('new', arg);
     } else {
       showToast(`Unknown command: :${trimmed}`, 1800);
     }
@@ -786,7 +953,8 @@ async function init() {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (state.dirty) {
+    saveActiveBufferSnapshot();
+    if (buffers.some((b) => b.dirty)) {
       e.preventDefault();
       e.returnValue = '';
     }

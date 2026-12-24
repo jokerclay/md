@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::file_io::{
     atomic_write, atomic_write_bytes, file_mtime_ms, json_get_bool, json_get_string, json_get_u64,
-    json_string, make_absolute, mime_type_for, percent_decode, read_file_content,
-    resolve_safe_asset, DocState,
+    json_string, make_absolute, mime_type_for, next_available_name, percent_decode,
+    read_file_content, resolve_safe_asset, DocState,
 };
 
 pub struct StaticAssets {
@@ -160,6 +160,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
                 return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
             }
             handle_list_fs(&mut stream, ctx, query)
+        }
+        ("POST", "/api/new") => {
+            if !check_token(&headers, query, &ctx.token) {
+                return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
+            }
+            handle_new_doc(&mut stream, ctx)
         }
         ("POST", "/api/open") => {
             if !check_token(&headers, query, &ctx.token) {
@@ -483,6 +489,26 @@ fn handle_list_fs(stream: &mut TcpStream, ctx: &ServerContext, query: &str) -> s
     write_json(stream, "200 OK", &json)
 }
 
+fn handle_new_doc(stream: &mut TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
+    let mut state = ctx.doc.lock().unwrap();
+    let base = state.launch_dir.clone();
+    state.base_dir = base.clone();
+    state.file_path = None;
+    state.last_mtime_ms = None;
+    let candidate = base.join("Untitled.md");
+    state.default_name = if candidate.exists() {
+        next_available_name(&candidate)
+    } else {
+        "Untitled.md".to_string()
+    };
+    let json = format!(
+        r#"{{"ok":true,"name":{},"path":{},"hasPath":false,"mtimeMs":null}}"#,
+        json_string(&state.display_name()),
+        json_string(&state.display_path())
+    );
+    write_json(stream, "200 OK", &json)
+}
+
 fn handle_open_doc(
     stream: &mut TcpStream,
     ctx: &ServerContext,
@@ -731,26 +757,6 @@ fn handle_upload_asset(
             write_json(stream, "500 Internal Server Error", &json)
         }
     }
-}
-
-fn next_available_name(target: &std::path::Path) -> String {
-    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let stem = target
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "note".to_string());
-    let ext = target
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-
-    for n in 1..=9999 {
-        let candidate_name = format!("{}-{}{}", stem, n, ext);
-        if !parent.join(&candidate_name).exists() {
-            return candidate_name;
-        }
-    }
-    format!("{}-new{}", stem, ext)
 }
 
 fn check_token(headers: &HashMap<String, String>, query: &str, expected: &str) -> bool {

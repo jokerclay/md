@@ -160,6 +160,12 @@ const EX_COMMANDS = [
   { name: 'copy', short: 'cop', desc: 'Copy Markdown' },
   { name: 'palette', short: 'pal', desc: 'Open command palette' },
   { name: 'find', short: 'fi', desc: 'Fuzzy find files' },
+  { name: 'ls', short: '', desc: 'List / switch buffers' },
+  { name: 'buffers', short: 'buf', desc: 'List / switch buffers' },
+  { name: 'bnext', short: 'bn', desc: 'Next buffer' },
+  { name: 'bprev', short: 'bp', desc: 'Previous buffer' },
+  { name: 'bdelete', short: 'bd', desc: 'Close current buffer' },
+  { name: 'new', short: '', desc: 'New untitled draft' },
   { name: 'nohlsearch', short: 'noh', desc: 'Clear search highlight' },
 ];
 
