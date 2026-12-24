@@ -23,6 +23,35 @@ export async function fetchConfig() {
   return res.json();
 }
 
+export async function fetchFs(dir = '') {
+  const qs = dir ? `?dir=${encodeURIComponent(dir)}` : '';
+  const res = await fetch(`/api/fs${qs}`, {
+    headers: { 'X-MD-Token': SESSION_TOKEN },
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Failed to list directory (${res.status})`);
+  }
+  return data;
+}
+
+export async function openFileOnServer(path, create = false) {
+  const res = await fetch('/api/open', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-MD-Token': SESSION_TOKEN,
+    },
+    body: JSON.stringify({ path, create }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Failed to open file (${res.status})`);
+  }
+  return data;
+}
+
 export async function fetchDoc() {
   const res = await fetch('/api/doc', {
     headers: { 'X-MD-Token': SESSION_TOKEN },
@@ -32,6 +61,23 @@ export async function fetchDoc() {
     throw new Error(`Failed to load document (${res.status})`);
   }
   return res.json();
+}
+
+export async function uploadImage(blob) {
+  const mime = blob.type || 'image/png';
+  const res = await fetch('/api/asset', {
+    method: 'POST',
+    headers: {
+      'X-MD-Token': SESSION_TOKEN,
+      'Content-Type': mime,
+    },
+    body: blob,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Image upload failed (${res.status})`);
+  }
+  return data.path;
 }
 
 export async function saveDoc({ content, expectedMtimeMs, force = false, saveAs = '' }) {

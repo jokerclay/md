@@ -6,6 +6,7 @@ font = sans           # sans | serif
 mode = edit           # edit | read
 vim = false           # true | false
 focus = false         # true | false
+slash = true          # true | false (Insert-mode / commands: /table /ta, /code /co, /details /dt, /todo /td, /h1-/h3, /quote /qt, /hr /div, /link /lk, /img /im, /date /da)
 font_size = 16        # 12..28 (px)
 width = 720           # 480..1400 (px)
 scrolloff = 0.30      # 0.05..0.45 (Vim vertical cursor cushion ratio)

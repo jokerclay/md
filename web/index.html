@@ -14,7 +14,7 @@
   <!-- Minimalist fading HUD -->
   <header class="hud" id="hud" aria-label="Editor controls">
     <div class="hud-left">
-      <button class="hud-title" id="btn-file" title="File info / Command palette (Ctrl/Cmd+K)">
+      <button class="hud-title" id="btn-file" title="Browse / open file (Ctrl/Cmd+O)">
         <span class="dirty-dot" id="dirty-dot" hidden></span>
         <span class="file-name" id="file-name">Untitled.md</span>
       </button>
@@ -48,6 +48,26 @@
     </section>
   </main>
 
+  <!-- Minimalist file picker -->
+  <div class="picker-backdrop" id="picker-backdrop" hidden>
+    <div class="picker" role="dialog" aria-modal="true" aria-label="Open file">
+      <div class="picker-header">
+        <span class="picker-dir" id="picker-dir"></span>
+        <button class="picker-filter-btn" id="picker-filter-btn" title="Toggle Markdown only / All files">.md</button>
+      </div>
+      <input
+        type="text"
+        class="picker-input"
+        id="picker-input"
+        placeholder="Filter or type a new .md name…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <ul class="picker-list" id="picker-list" role="listbox"></ul>
+      <div class="picker-footer">↑↓ navigate · Enter open · Backspace up · Esc close</div>
+    </div>
+  </div>
+
   <!-- Minimal command palette -->
   <div class="palette-backdrop" id="palette-backdrop" hidden>
     <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
@@ -62,6 +82,9 @@
       <ul class="palette-list" id="palette-list" role="listbox"></ul>
     </div>
   </div>
+
+  <!-- Cursor-anchored Slash command menu (Insert mode only when Vim is on) -->
+  <ul class="slash-menu" id="slash-menu" role="listbox" hidden></ul>
 
   <!-- Shared floating Ex autocomplete list (above either Edit or Read Ex bar) -->
   <ul class="ex-suggest" id="ex-suggest" role="listbox" hidden></ul>

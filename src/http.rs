@@ -9,8 +9,9 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::file_io::{
-    atomic_write, file_mtime_ms, json_get_bool, json_get_string, json_get_u64, json_string,
-    mime_type_for, read_file_content, resolve_safe_asset, DocState,
+    atomic_write, atomic_write_bytes, file_mtime_ms, json_get_bool, json_get_string, json_get_u64,
+    json_string, make_absolute, mime_type_for, percent_decode, read_file_content,
+    resolve_safe_asset, DocState,
 };
 
 pub struct StaticAssets {
@@ -146,6 +147,18 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             }
             write_json(&mut stream, "200 OK", &ctx.config_json)
         }
+        ("GET", "/api/fs") => {
+            if !check_token(&headers, query, &ctx.token) {
+                return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
+            }
+            handle_list_fs(&mut stream, ctx, query)
+        }
+        ("POST", "/api/open") => {
+            if !check_token(&headers, query, &ctx.token) {
+                return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
+            }
+            handle_open_doc(&mut stream, ctx, &body)
+        }
         ("GET", "/api/doc") => {
             if !check_token(&headers, query, &ctx.token) {
                 return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
@@ -193,6 +206,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             let _ = write_json(&mut stream, "200 OK", r#"{"ok":true}"#);
             std::process::exit(0);
         }
+        ("POST", "/api/asset") => {
+            if !check_token(&headers, query, &ctx.token) {
+                return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
+            }
+            handle_upload_asset(&mut stream, ctx, &headers, &body)
+        }
         ("GET", p) if p.starts_with("/asset/") => {
             if !check_token(&headers, query, &ctx.token) {
                 return write_response(&mut stream, "403 Forbidden", "text/plain; charset=utf-8", b"Forbidden", &[]);
@@ -221,6 +240,168 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
         }
         _ => write_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"Not Found", &[]),
     }
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    let prefix = format!("{}=", key);
+    for pair in query.split('&') {
+        if let Some(val) = pair.strip_prefix(&prefix) {
+            return Some(percent_decode(val));
+        }
+    }
+    None
+}
+
+fn classify_file(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("md") | Some("markdown") | Some("mdx") => "md",
+        Some("txt") | Some("log") | Some("csv") | Some("json") | Some("toml") | Some("yaml")
+        | Some("yml") | Some("conf") | Some("ini") | Some("rs") | Some("js") | Some("ts")
+        | Some("css") | Some("html") | Some("xml") | Some("sh") | Some("py") | Some("go") => "text",
+        Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") | Some("svg")
+        | Some("bmp") | Some("avif") | Some("ico") => "image",
+        _ => "other",
+    }
+}
+
+fn handle_list_fs(stream: &mut TcpStream, ctx: &ServerContext, query: &str) -> std::io::Result<()> {
+    let requested = query_param(query, "dir").filter(|s| !s.trim().is_empty());
+    let dir = match requested {
+        Some(raw) => match make_absolute(std::path::Path::new(&raw)) {
+            Ok(p) => p,
+            Err(e) => {
+                let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+                return write_json(stream, "400 Bad Request", &json);
+            }
+        },
+        None => {
+            let guard = ctx.doc.lock().unwrap();
+            guard.base_dir.clone()
+        }
+    };
+
+    if !dir.is_dir() {
+        return write_json(stream, "404 Not Found", r#"{"error":"directory not found"}"#);
+    }
+
+    let read_dir = match fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+            return write_json(stream, "500 Internal Server Error", &json);
+        }
+    };
+
+    let mut entries: Vec<(bool, String, String, &'static str)> = Vec::new();
+    for item in read_dir.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = item.path();
+        let is_dir = path.is_dir();
+        let kind = if is_dir { "dir" } else { classify_file(&path) };
+        entries.push((is_dir, name, path.to_string_lossy().into_owned(), kind));
+    }
+
+    entries.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()))
+    });
+
+    let parent_json = match dir.parent() {
+        Some(p) => json_string(&p.to_string_lossy()),
+        None => "null".to_string(),
+    };
+    let mut items_json = String::with_capacity(entries.len() * 64);
+    for (idx, (is_dir, name, path, kind)) in entries.iter().enumerate() {
+        if idx > 0 {
+            items_json.push(',');
+        }
+        items_json.push_str(&format!(
+            r#"{{"name":{},"path":{},"isDir":{},"kind":{}}}"#,
+            json_string(name),
+            json_string(path),
+            is_dir,
+            json_string(kind)
+        ));
+    }
+
+    let json = format!(
+        r#"{{"dir":{},"parent":{},"entries":[{}]}}"#,
+        json_string(&dir.to_string_lossy()),
+        parent_json,
+        items_json
+    );
+    write_json(stream, "200 OK", &json)
+}
+
+fn handle_open_doc(
+    stream: &mut TcpStream,
+    ctx: &ServerContext,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let body_str = match std::str::from_utf8(body) {
+        Ok(s) => s,
+        Err(_) => return write_json(stream, "400 Bad Request", r#"{"error":"invalid utf-8"}"#),
+    };
+    let raw_path = match json_get_string(body_str, "path") {
+        Some(p) if !p.trim().is_empty() => p,
+        _ => return write_json(stream, "400 Bad Request", r#"{"error":"missing path"}"#),
+    };
+    let create = json_get_bool(body_str, "create").unwrap_or(false);
+
+    let target = match make_absolute(std::path::Path::new(raw_path.trim())) {
+        Ok(p) => p,
+        Err(e) => {
+            let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+            return write_json(stream, "400 Bad Request", &json);
+        }
+    };
+
+    if target.is_dir() {
+        return write_json(stream, "400 Bad Request", r#"{"error":"path is a directory"}"#);
+    }
+
+    let (content, exists, mtime) = if target.exists() {
+        match fs::read_to_string(&target) {
+            Ok(c) => (c, true, file_mtime_ms(&target)),
+            Err(e) => {
+                let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+                return write_json(stream, "400 Bad Request", &json);
+            }
+        }
+    } else if create {
+        (String::new(), false, None)
+    } else {
+        return write_json(stream, "404 Not Found", r#"{"error":"file not found"}"#);
+    };
+
+    let mut state = ctx.doc.lock().unwrap();
+    if let Some(parent) = target.parent() {
+        state.base_dir = parent.to_path_buf();
+    }
+    state.file_path = Some(target);
+    state.last_mtime_ms = mtime;
+
+    let mtime_json = match mtime {
+        Some(m) => m.to_string(),
+        None => "null".to_string(),
+    };
+    let json = format!(
+        r#"{{"ok":true,"content":{},"name":{},"path":{},"exists":{},"hasPath":true,"mtimeMs":{}}}"#,
+        json_string(&content),
+        json_string(&state.display_name()),
+        json_string(&state.display_path()),
+        exists,
+        mtime_json
+    );
+    write_json(stream, "200 OK", &json)
 }
 
 fn handle_get_doc(stream: &mut TcpStream, ctx: &ServerContext) -> std::io::Result<()> {
@@ -311,6 +492,68 @@ fn handle_put_doc(stream: &mut TcpStream, ctx: &ServerContext, body: &[u8]) -> s
                 json_string(&state.display_path()),
                 mtime_json
             );
+            write_json(stream, "200 OK", &json)
+        }
+        Err(e) => {
+            let json = format!(r#"{{"error":{}}}"#, json_string(&e.to_string()));
+            write_json(stream, "500 Internal Server Error", &json)
+        }
+    }
+}
+
+fn handle_upload_asset(
+    stream: &mut TcpStream,
+    ctx: &ServerContext,
+    headers: &HashMap<String, String>,
+    body: &[u8],
+) -> std::io::Result<()> {
+    const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024; // 20 MB
+    if body.is_empty() {
+        return write_json(stream, "400 Bad Request", r#"{"error":"empty image"}"#);
+    }
+    if body.len() > MAX_IMAGE_BYTES {
+        return write_json(stream, "413 Payload Too Large", r#"{"error":"image too large (>20MB)"}"#);
+    }
+
+    let ctype = headers
+        .get("content-type")
+        .map(|s| s.split(';').next().unwrap_or("").trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let ext = match ctype.as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "image/avif" => "avif",
+        _ => return write_json(stream, "400 Bad Request", r#"{"error":"unsupported image type"}"#),
+    };
+
+    let base_dir = {
+        let guard = ctx.doc.lock().unwrap();
+        guard.base_dir.clone()
+    };
+    let assets_dir = base_dir.join("assets");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let secs = now / 1000;
+    let ms = now % 1000;
+    let mut filename = format!("img-{}-{:03}.{}", secs, ms, ext);
+    let mut target = assets_dir.join(&filename);
+    let mut suffix = 1u32;
+    while target.exists() {
+        filename = format!("img-{}-{:03}-{}.{}", secs, ms, suffix, ext);
+        target = assets_dir.join(&filename);
+        suffix += 1;
+    }
+
+    match atomic_write_bytes(&target, body) {
+        Ok(()) => {
+            let rel = format!("./assets/{}", filename);
+            let json = format!(r#"{{"ok":true,"path":{}}}"#, json_string(&rel));
             write_json(stream, "200 OK", &json)
         }
         Err(e) => {

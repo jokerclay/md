@@ -45,17 +45,35 @@ impl DocState {
     pub fn display_path(&self) -> String {
         match &self.file_path {
             Some(p) => p.to_string_lossy().into_owned(),
-            None => String::new(),
+            None => self.base_dir.join("Untitled.md").to_string_lossy().into_owned(),
         }
     }
 }
 
 pub fn make_absolute(path: &Path) -> io::Result<PathBuf> {
-    if path.is_absolute() {
-        Ok(path.to_path_buf())
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        Ok(std::env::current_dir()?.join(path))
+        std::env::current_dir()?.join(path)
+    };
+    Ok(normalize_path(&joined))
+}
+
+/// Lexically normalize `.` and `..` without touching disk or adding Windows `\\?\` prefix.
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp);
+                }
+            }
+            other => out.push(other),
+        }
     }
+    out
 }
 
 pub fn file_mtime_ms(path: &Path) -> Option<u64> {
@@ -112,6 +130,41 @@ pub fn atomic_write(path: &Path, content: &str) -> io::Result<Option<u64>> {
     }
 
     Ok(file_mtime_ms(path))
+}
+
+/// Write raw binary bytes (e.g., pasted image) atomically.
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid target path"))?;
+    if !parent.exists() {
+        fs::create_dir_all(parent)?;
+    }
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_name = format!(".md_asset_{}_{}.tmp", std::process::id(), nanos);
+    let tmp_path = parent.join(tmp_name);
+
+    let write_res = (|| -> io::Result<()> {
+        let mut f = File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    Ok(())
 }
 
 /// Resolve a relative asset path strictly inside `base_dir`.

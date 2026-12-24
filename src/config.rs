@@ -17,6 +17,7 @@ pub struct Config {
     pub port: u16,
     pub open_browser: bool,
     pub auto_exit: bool,
+    pub slash: bool,
     pub debug: bool,
 }
 
@@ -35,6 +36,7 @@ impl Default for Config {
             port: 0,
             open_browser: true,
             auto_exit: true,
+            slash: true,
             debug: false,
         }
     }
@@ -113,6 +115,10 @@ impl Config {
                     Some(b) => cfg.auto_exit = b,
                     None => warn(line_no, &key, val, "true | false"),
                 },
+                "slash" => match parse_bool(val) {
+                    Some(b) => cfg.slash = b,
+                    None => warn(line_no, &key, val, "true | false"),
+                },
                 "font_size" => match val.parse::<u16>() {
                     Ok(n) if (12..=28).contains(&n) => cfg.font_size = n,
                     _ => warn(line_no, &key, val, "12..28"),
@@ -140,7 +146,7 @@ impl Config {
 
     pub fn to_json(&self) -> String {
         format!(
-            r#"{{"hasFile":{},"theme":{},"font":{},"mode":{},"vim":{},"focus":{},"fontSize":{},"width":{},"scrolloff":{:.2},"autoExit":{},"debug":{}}}"#,
+            r#"{{"hasFile":{},"theme":{},"font":{},"mode":{},"vim":{},"focus":{},"fontSize":{},"width":{},"scrolloff":{:.2},"autoExit":{},"slash":{},"debug":{}}}"#,
             self.has_file,
             json_string(&self.theme),
             json_string(&self.font),
@@ -151,6 +157,7 @@ impl Config {
             self.width,
             self.scrolloff,
             self.auto_exit,
+            self.slash,
             self.debug
         )
     }
@@ -164,6 +171,7 @@ font = {}           # sans | serif\n\
 mode = {}           # edit | read\n\
 vim = {}           # true | false\n\
 focus = {}         # true | false\n\
+slash = {}          # true | false (Insert-mode / commands: /table /ta, /code /co, /details /dt, /todo /td, /h1-/h3, /quote /qt, /hr /div, /link /lk, /img /im, /date /da)\n\
 font_size = {}        # 12..28 (px)\n\
 width = {}           # 480..1400 (px)\n\
 scrolloff = {:.2}      # 0.05..0.45 (Vim vertical cursor cushion ratio)\n\
@@ -175,6 +183,7 @@ auto_exit = {}      # true | false (exit when browser tab closes)\n",
             self.mode,
             self.vim,
             self.focus,
+            self.slash,
             self.font_size,
             self.width,
             self.scrolloff,

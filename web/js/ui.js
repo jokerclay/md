@@ -1,3 +1,5 @@
+import { fetchFs } from './api.js';
+
 let toastTimer = null;
 
 export function showToast(message, duration = 1800) {
@@ -44,6 +46,14 @@ export function createCommandPalette(getCommands) {
   let filtered = [];
   let selected = 0;
 
+  function updatePaletteSelection() {
+    Array.from(list.children).forEach((el, idx) => {
+      const isSel = idx === selected;
+      el.classList.toggle('is-selected', isSel);
+      el.setAttribute('aria-selected', isSel ? 'true' : 'false');
+    });
+  }
+
   function render() {
     list.innerHTML = '';
     filtered.forEach((cmd, idx) => {
@@ -65,9 +75,10 @@ export function createCommandPalette(getCommands) {
 
       li.addEventListener('mouseenter', () => {
         selected = idx;
-        render();
+        updatePaletteSelection();
       });
-      li.addEventListener('click', () => {
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
         close();
         cmd.run();
       });
@@ -290,4 +301,272 @@ export function attachExAutocomplete() {
     },
     true
   );
+}
+
+export function createFilePicker({ getDocDir, onOpenFile, onInsertImage, onNotify }) {
+  const backdrop = document.getElementById('picker-backdrop');
+  const dirEl = document.getElementById('picker-dir');
+  const filterBtn = document.getElementById('picker-filter-btn');
+  const input = document.getElementById('picker-input');
+  const list = document.getElementById('picker-list');
+
+  let currentDir = '';
+  let parentDir = null;
+  let rawEntries = [];
+  let visible = [];
+  let selected = 0;
+  let mdOnly = true;
+
+  function toRelPath(fromDir, targetPath) {
+    const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+    const fromParts = norm(fromDir).split('/').filter(Boolean);
+    const toParts = norm(targetPath).split('/').filter(Boolean);
+    if (
+      fromParts.length &&
+      toParts.length &&
+      fromParts[0].toLowerCase() !== toParts[0].toLowerCase() &&
+      fromParts[0].includes(':')
+    ) {
+      return targetPath.replace(/\\/g, '/');
+    }
+    let i = 0;
+    while (
+      i < fromParts.length &&
+      i < toParts.length &&
+      fromParts[i].toLowerCase() === toParts[i].toLowerCase()
+    ) {
+      i++;
+    }
+    const ups = fromParts.length - i;
+    const rest = toParts.slice(i);
+    if (ups === 0) return `./${rest.join('/')}`;
+    return `${'../'.repeat(ups)}${rest.join('/')}`;
+  }
+
+  function joinPath(dir, name) {
+    const sep = dir.includes('\\') ? '\\' : '/';
+    return dir.endsWith(sep) ? `${dir}${name}` : `${dir}${sep}${name}`;
+  }
+
+  function computeVisible() {
+    const q = input.value.trim().toLowerCase();
+    const out = [];
+
+    if (parentDir && !q) {
+      out.push({ name: '..', path: parentDir, isDir: true, kind: 'parent', tag: 'parent' });
+    }
+
+    for (const e of rawEntries) {
+      if (mdOnly && !e.isDir && e.kind !== 'md' && e.kind !== 'image' && e.name.toLowerCase().endsWith('.txt') === false) {
+        continue;
+      }
+      if (q && !e.name.toLowerCase().includes(q)) continue;
+      let tag = '';
+      if (e.isDir) tag = 'dir';
+      else if (e.kind === 'image') tag = 'insert image';
+      else if (e.kind === 'other') tag = 'unsupported';
+      out.push({ ...e, tag });
+    }
+
+    const typed = input.value.trim();
+    if (typed && !typed.includes('/') && !typed.includes('\\')) {
+      const exact = rawEntries.some((e) => e.name.toLowerCase() === typed.toLowerCase());
+      const exactWithMd = rawEntries.some((e) => e.name.toLowerCase() === `${typed.toLowerCase()}.md`);
+      if (!exact && !exactWithMd) {
+        const fileName = /\.[a-z0-9]+$/i.test(typed) ? typed : `${typed}.md`;
+        out.push({
+          name: `Create "${fileName}"`,
+          path: joinPath(currentDir, fileName),
+          isDir: false,
+          kind: 'create',
+          tag: 'new file',
+        });
+      }
+    }
+
+    visible = out;
+    selected = Math.min(selected, Math.max(0, visible.length - 1));
+  }
+
+  function renderBreadcrumbs(dir) {
+    dirEl.innerHTML = '';
+    dirEl.title = dir;
+    const isWin = dir.includes('\\');
+    const sep = isWin ? '\\' : '/';
+    const parts = dir.split(sep).filter(Boolean);
+    let acc = isWin ? '' : '/';
+
+    if (!isWin) {
+      const rootBtn = document.createElement('button');
+      rootBtn.type = 'button';
+      rootBtn.className = 'picker-crumb';
+      rootBtn.textContent = '/';
+      rootBtn.addEventListener('click', () => loadDir('/'));
+      dirEl.appendChild(rootBtn);
+    }
+
+    parts.forEach((part, idx) => {
+      if (isWin) {
+        acc = idx === 0 ? `${part}\\` : `${acc}${part}\\`;
+      } else {
+        acc = acc === '/' ? `/${part}` : `${acc}/${part}`;
+      }
+      const target = idx === 0 && isWin ? acc : acc.replace(/[\\/]+$/, '') || acc;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'picker-crumb';
+      btn.textContent = part;
+      btn.addEventListener('click', () => loadDir(target));
+      dirEl.appendChild(btn);
+
+      if (idx < parts.length - 1) {
+        const s = document.createElement('span');
+        s.className = 'picker-crumb-sep';
+        s.textContent = sep;
+        dirEl.appendChild(s);
+      }
+    });
+  }
+
+  function updatePickerSelection() {
+    Array.from(list.children).forEach((el, idx) => {
+      el.classList.toggle('is-selected', idx === selected);
+    });
+  }
+
+  function render() {
+    list.innerHTML = '';
+    visible.forEach((item, idx) => {
+      const li = document.createElement('li');
+      const cls = ['picker-item'];
+      if (idx === selected) cls.push('is-selected');
+      if (item.isDir) cls.push('is-dir');
+      if (item.kind === 'other') cls.push('is-dim');
+      li.className = cls.join(' ');
+      li.setAttribute('role', 'option');
+
+      const nameEl = document.createElement('span');
+      nameEl.textContent = item.isDir && item.kind !== 'parent' ? `${item.name}/` : item.name;
+      li.appendChild(nameEl);
+
+      if (item.tag) {
+        const tagEl = document.createElement('span');
+        tagEl.className = 'picker-tag';
+        tagEl.textContent = item.tag;
+        li.appendChild(tagEl);
+      }
+
+      li.addEventListener('mouseenter', () => {
+        selected = idx;
+        updatePickerSelection();
+      });
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        activate(item);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  async function loadDir(dir = '') {
+    try {
+      const data = await fetchFs(dir);
+      currentDir = data.dir;
+      parentDir = data.parent;
+      rawEntries = data.entries || [];
+      renderBreadcrumbs(currentDir);
+      input.value = '';
+      selected = 0;
+      computeVisible();
+      render();
+    } catch (err) {
+      onNotify?.(err.message || 'Failed to read directory');
+    }
+  }
+
+  async function activate(item) {
+    if (!item) return;
+    if (item.isDir) {
+      await loadDir(item.path);
+      return;
+    }
+    if (item.kind === 'other') {
+      onNotify?.('Unsupported binary file type');
+      return;
+    }
+    if (item.kind === 'image') {
+      const baseDir = getDocDir?.() || currentDir;
+      const rel = toRelPath(baseDir, item.path);
+      const base = item.name.replace(/\.[^.]+$/, '') || 'image';
+      close();
+      onInsertImage?.(`![${base}](${rel})`);
+      return;
+    }
+    close();
+    await onOpenFile?.(item.path, item.kind === 'create');
+  }
+
+  function open(dir = '') {
+    backdrop.hidden = false;
+    filterBtn.textContent = mdOnly ? '.md' : 'all';
+    loadDir(dir);
+    setTimeout(() => input.focus(), 0);
+  }
+
+  function close() {
+    backdrop.hidden = true;
+  }
+
+  function isOpen() {
+    return !backdrop.hidden;
+  }
+
+  filterBtn.addEventListener('click', () => {
+    mdOnly = !mdOnly;
+    filterBtn.textContent = mdOnly ? '.md' : 'all';
+    selected = 0;
+    computeVisible();
+    render();
+    input.focus();
+  });
+
+  input.addEventListener('input', () => {
+    selected = 0;
+    computeVisible();
+    render();
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (visible.length) {
+        selected = (selected + 1) % visible.length;
+        render();
+        list.children[selected]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (visible.length) {
+        selected = (selected - 1 + visible.length) % visible.length;
+        render();
+        list.children[selected]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'Backspace' && !input.value && parentDir) {
+      e.preventDefault();
+      loadDir(parentDir);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      activate(visible[selected]);
+    }
+  });
+
+  backdrop.addEventListener('mousedown', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  return { open, close, isOpen };
 }

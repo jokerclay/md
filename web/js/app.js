@@ -1,7 +1,7 @@
-import { fetchConfig, fetchDoc, saveDoc, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
+import { fetchConfig, fetchDoc, saveDoc, openFileOnServer, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
 import { createEditor } from './editor.js';
 import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
-import { showToast, renderOutline, createCommandPalette, attachExAutocomplete } from './ui.js';
+import { showToast, renderOutline, createCommandPalette, createFilePicker, attachExAutocomplete } from './ui.js';
 
 const PREF_KEY = 'md_edit_prefs_v1';
 
@@ -15,6 +15,7 @@ const state = {
   dirty: false,
   focusMode: false,
   vim: false,
+  slash: true,
   debug: false,
   vimSubMode: 'normal',
   theme: 'auto', // 'auto' | 'light' | 'dark'
@@ -26,6 +27,7 @@ const state = {
 };
 
 let editor = null;
+let filePicker = null;
 let typingTimer = null;
 let renderTimer = null;
 let syncLock = null;
@@ -40,6 +42,7 @@ function loadPrefs(serverCfg) {
     if (serverCfg.mode) state.mode = serverCfg.mode;
     if (typeof serverCfg.vim === 'boolean') state.vim = serverCfg.vim;
     if (typeof serverCfg.focus === 'boolean') state.focusMode = serverCfg.focus;
+    if (typeof serverCfg.slash === 'boolean') state.slash = serverCfg.slash;
     if (typeof serverCfg.fontSize === 'number') state.fontSize = serverCfg.fontSize;
     if (typeof serverCfg.width === 'number') state.width = serverCfg.width;
     if (typeof serverCfg.scrolloff === 'number') state.scrolloff = serverCfg.scrolloff;
@@ -102,7 +105,9 @@ function draftKey() {
 }
 
 function updateHud() {
-  document.getElementById('file-name').textContent = state.name;
+  const fileNameEl = document.getElementById('file-name');
+  fileNameEl.textContent = state.path || state.name;
+  fileNameEl.title = state.path || state.name;
   document.title = `${state.dirty ? '• ' : ''}${state.name}`;
   document.getElementById('dirty-dot').hidden = !state.dirty;
   document.getElementById('mode-label').textContent = state.mode === 'read' ? 'Read' : 'Edit';
@@ -389,8 +394,44 @@ function handleExCommand(name, arg) {
   }
 }
 
+function currentDocDir() {
+  if (!state.path) return '';
+  const idx = Math.max(state.path.lastIndexOf('\\'), state.path.lastIndexOf('/'));
+  return idx >= 0 ? state.path.slice(0, idx) : '';
+}
+
+async function handleOpenFile(filePath, create = false) {
+  if (state.dirty) {
+    const proceed = window.confirm('You have unsaved changes. Discard them and open another file?');
+    if (!proceed) return;
+  }
+  try {
+    const data = await openFileOnServer(filePath, create);
+    state.name = data.name || 'Untitled.md';
+    state.path = data.path || filePath;
+    state.hasPath = true;
+    state.mtimeMs = data.mtimeMs ?? null;
+    state.savedContent = data.content || '';
+    state.dirty = false;
+    editor.setValue(state.savedContent);
+    try {
+      localStorage.removeItem(draftKey());
+    } catch {
+      // ignore
+    }
+    refreshPreview(true);
+    updateOutline(0);
+    updateHud();
+    showToast(data.exists ? `Opened ${state.name}` : `New file: ${state.name}`);
+    editor.view.focus();
+  } catch (err) {
+    showToast(err.message || 'Failed to open file', 2800);
+  }
+}
+
 function getCommands() {
   return [
+    { label: 'Open File…', hint: 'Ctrl/Cmd+O', run: () => filePicker?.open(currentDocDir()) },
     { label: 'Save', hint: 'Ctrl/Cmd+S', run: () => handleSave() },
     { label: 'Mode: Edit (Split)', hint: 'Ctrl/Cmd+E', run: () => setMode('edit') },
     { label: 'Mode: Read', hint: 'Ctrl/Cmd+E', run: () => setMode('read') },
@@ -427,6 +468,22 @@ function getCommands() {
 
 async function init() {
   const palette = createCommandPalette(getCommands);
+  filePicker = createFilePicker({
+    getDocDir: () => currentDocDir(),
+    onOpenFile: (path, create) => handleOpenFile(path, create),
+    onInsertImage: (snippet) => {
+      if (!editor) return;
+      const sel = editor.view.state.selection.main;
+      editor.view.dispatch({
+        changes: { from: sel.from, to: sel.to, insert: snippet },
+        selection: { anchor: sel.from + snippet.length },
+        scrollIntoView: true,
+      });
+      editor.view.focus();
+      showToast('Image link inserted');
+    },
+    onNotify: (msg) => showToast(msg),
+  });
   attachExAutocomplete();
 
   let serverCfg = { hasFile: false };
@@ -467,11 +524,13 @@ async function init() {
     container: document.getElementById('editor-host'),
     initialDoc: initialContent,
     initialVim: state.vim,
+    slash: state.slash,
     debug: state.debug,
     onSave: () => handleSave(),
     onQuit: (force) => handleQuit(force),
     onSaveAndQuit: () => handleSaveAndQuit(),
     onCommand: (name, arg) => handleExCommand(name, arg),
+    onNotify: (msg) => showToast(msg),
     onVimModeChange: (subMode) => {
       state.vimSubMode = subMode || 'normal';
       updateVimBadge();
@@ -517,7 +576,7 @@ async function init() {
     { passive: true }
   );
 
-  document.getElementById('btn-file').addEventListener('click', () => palette.open());
+  document.getElementById('btn-file').addEventListener('click', () => filePicker.open(currentDocDir()));
   document.getElementById('btn-palette').addEventListener('click', () => palette.open());
   document.getElementById('btn-mode').addEventListener('click', () => {
     setMode(state.mode === 'read' ? 'edit' : 'read');
@@ -600,6 +659,9 @@ async function init() {
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       handleSave();
+    } else if (mod && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      filePicker.isOpen() ? filePicker.close() : filePicker.open(currentDocDir());
     } else if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       palette.isOpen() ? palette.close() : palette.open();

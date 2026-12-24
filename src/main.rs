@@ -153,10 +153,7 @@ fn main() {
 
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let url = format!("http://127.0.0.1:{}/", actual_port);
-    let label = match &doc_state.file_path {
-        Some(p) => p.to_string_lossy().into_owned(),
-        None => "Untitled.md".to_string(),
-    };
+    let label = doc_state.display_path();
 
     println!("md  {}  ({})", url, label);
     if no_args {
