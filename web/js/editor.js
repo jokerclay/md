@@ -132,6 +132,7 @@ function ensureExCommands() {
   // Vim.defineEx('print', 'pr', () => vimCallbacks.onCommand('print'));
   Vim.defineEx('copy', 'cop', () => vimCallbacks.onCommand('copy'));
   Vim.defineEx('palette', 'pal', () => vimCallbacks.onCommand('palette'));
+  Vim.defineEx('find', 'fi', () => vimCallbacks.onCommand('find'));
   Vim.defineEx('nohlsearch', 'noh', () => {
     // Clearing active selection/search highlight cleanly
     const el = document.querySelector('.cm-editor');

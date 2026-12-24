@@ -23,6 +23,19 @@ export async function fetchConfig() {
   return res.json();
 }
 
+export async function findFiles(query = '', all = false) {
+  const qs = `?q=${encodeURIComponent(query)}&all=${all ? '1' : '0'}`;
+  const res = await fetch(`/api/find${qs}`, {
+    headers: { 'X-MD-Token': SESSION_TOKEN },
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Search failed (${res.status})`);
+  }
+  return data;
+}
+
 export async function fetchFs(dir = '') {
   const qs = dir ? `?dir=${encodeURIComponent(dir)}` : '';
   const res = await fetch(`/api/fs${qs}`, {

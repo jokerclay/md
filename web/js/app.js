@@ -1,7 +1,7 @@
 import { fetchConfig, fetchDoc, saveDoc, openFileOnServer, assetUrl, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
 import { createEditor } from './editor.js';
 import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
-import { showToast, renderOutline, createCommandPalette, createFilePicker, attachExAutocomplete } from './ui.js';
+import { showToast, renderOutline, createCommandPalette, createFilePicker, createFuzzyFinder, attachExAutocomplete } from './ui.js';
 import { createSketchpad } from './draw.js';
 
 const PREF_KEY = 'md_edit_prefs_v1';
@@ -29,6 +29,7 @@ const state = {
 
 let editor = null;
 let filePicker = null;
+let fuzzyFinder = null;
 let sketchpad = null;
 let typingTimer = null;
 let renderTimer = null;
@@ -390,6 +391,9 @@ function handleExCommand(name, arg) {
     case 'palette':
       window.dispatchEvent(new CustomEvent('md:open-palette'));
       break;
+    case 'find':
+      fuzzyFinder?.open();
+      break;
     case 'noh':
       showToast('Highlight cleared', 1200);
       break;
@@ -433,6 +437,7 @@ async function handleOpenFile(filePath, create = false) {
 
 function getCommands() {
   return [
+    { label: 'Find File…', hint: 'Ctrl/Cmd+P', run: () => fuzzyFinder?.open() },
     { label: 'Open File…', hint: 'Ctrl/Cmd+O', run: () => filePicker?.open(currentDocDir()) },
     { label: 'Sketch / Draw…', hint: '/draw', run: () => sketchpad?.open() },
     { label: 'Save', hint: 'Ctrl/Cmd+S', run: () => handleSave() },
@@ -485,6 +490,10 @@ async function init() {
       editor.view.focus();
       showToast('Image link inserted');
     },
+    onNotify: (msg) => showToast(msg),
+  });
+  fuzzyFinder = createFuzzyFinder({
+    onOpenFile: (path, create) => handleOpenFile(path, create),
     onNotify: (msg) => showToast(msg),
   });
   sketchpad = createSketchpad({
@@ -688,6 +697,8 @@ async function init() {
       handleExCommand('copy', arg);
     } else if (cmd === 'pal' || cmd === 'palette') {
       handleExCommand('palette', arg);
+    } else if (cmd === 'fi' || cmd === 'find') {
+      handleExCommand('find', arg);
     } else {
       showToast(`Unknown command: :${trimmed}`, 1800);
     }
@@ -716,6 +727,9 @@ async function init() {
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault();
       handleSave();
+    } else if (mod && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      fuzzyFinder.isOpen() ? fuzzyFinder.close() : fuzzyFinder.open();
     } else if (mod && e.key.toLowerCase() === 'o') {
       e.preventDefault();
       filePicker.isOpen() ? filePicker.close() : filePicker.open(currentDocDir());

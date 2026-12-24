@@ -1145,6 +1145,11 @@ body[data-mode="edit"] .prose > .is-selected-block {
   color: var(--fg-faint);
 }
 
+.finder-match {
+  color: var(--accent);
+  font-weight: 650;
+}
+
 /* ---------------- Command Palette ---------------- */
 
 .palette-backdrop {

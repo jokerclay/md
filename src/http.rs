@@ -149,6 +149,12 @@ fn handle_connection(mut stream: TcpStream, ctx: &ServerContext) -> std::io::Res
             }
             write_json(&mut stream, "200 OK", &ctx.config_json)
         }
+        ("GET", "/api/find") => {
+            if !check_token(&headers, query, &ctx.token) {
+                return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
+            }
+            handle_find_files(&mut stream, ctx, query)
+        }
         ("GET", "/api/fs") => {
             if !check_token(&headers, query, &ctx.token) {
                 return write_json(&mut stream, "403 Forbidden", r#"{"error":"forbidden"}"#);
@@ -269,6 +275,140 @@ fn classify_file(path: &std::path::Path) -> &'static str {
         | Some("bmp") | Some("avif") | Some("ico") => "image",
         _ => "other",
     }
+}
+
+fn should_skip_dir(name: &str) -> bool {
+    name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist" | "build" | "__pycache__")
+}
+
+/// Lightweight fzf-style subsequence scorer: returns higher score for tighter / boundary matches.
+fn fuzzy_score(query_lower: &[char], candidate: &str, filename: &str) -> Option<i32> {
+    if query_lower.is_empty() {
+        return Some(0);
+    }
+    let cand_chars: Vec<char> = candidate.to_ascii_lowercase().chars().collect();
+    let file_start = candidate.len().saturating_sub(filename.len());
+    let mut qi = 0usize;
+    let mut score = 0i32;
+    let mut last_match: Option<usize> = None;
+
+    for (ci, &ch) in cand_chars.iter().enumerate() {
+        if qi < query_lower.len() && ch == query_lower[qi] {
+            score += 10;
+            // Consecutive match bonus
+            if last_match == Some(ci.saturating_sub(1)) {
+                score += 14;
+            }
+            // Start of path or word boundary bonus
+            if ci == 0 {
+                score += 16;
+            } else {
+                let prev = cand_chars[ci - 1];
+                if matches!(prev, '/' | '\\' | '_' | '-' | '.' | ' ') {
+                    score += 12;
+                }
+            }
+            // Bonus for matching inside the filename itself
+            if ci >= file_start {
+                score += 6;
+            }
+            last_match = Some(ci);
+            qi += 1;
+        }
+    }
+
+    if qi == query_lower.len() {
+        // Prefer shorter relative paths slightly
+        score -= (candidate.len() as i32) / 4;
+        Some(score)
+    } else {
+        None
+    }
+}
+
+fn handle_find_files(stream: &mut TcpStream, ctx: &ServerContext, query: &str) -> std::io::Result<()> {
+    const MAX_DEPTH: usize = 10;
+    const MAX_SCANNED: usize = 5000;
+    const MAX_RESULTS: usize = 60;
+
+    let q_raw = query_param(query, "q").unwrap_or_default();
+    let q_lower: Vec<char> = q_raw.trim().to_ascii_lowercase().chars().collect();
+    let include_all = query_param(query, "all").as_deref() == Some("1");
+
+    let root = {
+        let guard = ctx.doc.lock().unwrap();
+        guard.launch_dir.clone()
+    };
+
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.clone(), 0)];
+    let mut scanned = 0usize;
+    let mut truncated = false;
+    let mut matches: Vec<(i32, String, String, String, &'static str)> = Vec::new();
+
+    'walk: while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            let name = item.file_name().to_string_lossy().into_owned();
+            let path = item.path();
+            if path.is_dir() {
+                if depth < MAX_DEPTH && !should_skip_dir(&name) {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if name.starts_with('.') {
+                continue;
+            }
+            scanned += 1;
+            if scanned > MAX_SCANNED {
+                truncated = true;
+                break 'walk;
+            }
+            let kind = classify_file(&path);
+            if !include_all && kind != "md" && !name.to_ascii_lowercase().ends_with(".txt") {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if let Some(score) = fuzzy_score(&q_lower, &rel, &name) {
+                matches.push((score, name, rel, path.to_string_lossy().into_owned(), kind));
+            }
+        }
+    }
+
+    matches.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.to_ascii_lowercase().cmp(&b.2.to_ascii_lowercase()))
+    });
+    matches.truncate(MAX_RESULTS);
+
+    let mut items_json = String::with_capacity(matches.len() * 80);
+    for (idx, (_score, name, rel, path, kind)) in matches.iter().enumerate() {
+        if idx > 0 {
+            items_json.push(',');
+        }
+        items_json.push_str(&format!(
+            r#"{{"name":{},"rel":{},"path":{},"kind":{}}}"#,
+            json_string(name),
+            json_string(rel),
+            json_string(path),
+            json_string(kind)
+        ));
+    }
+
+    let json = format!(
+        r#"{{"root":{},"truncated":{},"results":[{}]}}"#,
+        json_string(&root.to_string_lossy()),
+        truncated,
+        items_json
+    );
+    write_json(stream, "200 OK", &json)
 }
 
 fn handle_list_fs(stream: &mut TcpStream, ctx: &ServerContext, query: &str) -> std::io::Result<()> {

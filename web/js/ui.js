@@ -1,4 +1,4 @@
-import { fetchFs } from './api.js';
+import { fetchFs, findFiles } from './api.js';
 
 let toastTimer = null;
 
@@ -159,6 +159,7 @@ const EX_COMMANDS = [
   // { name: 'print', short: 'pr', desc: 'Print / PDF' },
   { name: 'copy', short: 'cop', desc: 'Copy Markdown' },
   { name: 'palette', short: 'pal', desc: 'Open command palette' },
+  { name: 'find', short: 'fi', desc: 'Fuzzy find files' },
   { name: 'nohlsearch', short: 'noh', desc: 'Clear search highlight' },
 ];
 
@@ -561,6 +562,177 @@ export function createFilePicker({ getDocDir, onOpenFile, onInsertImage, onNotif
     } else if (e.key === 'Enter') {
       e.preventDefault();
       activate(visible[selected]);
+    }
+  });
+
+  backdrop.addEventListener('mousedown', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  return { open, close, isOpen };
+}
+
+function appendHighlighted(container, text, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    container.textContent = text;
+    return;
+  }
+  let qi = 0;
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (qi < q.length && ch.toLowerCase() === q[qi]) {
+      const span = document.createElement('span');
+      span.className = 'finder-match';
+      span.textContent = ch;
+      frag.appendChild(span);
+      qi++;
+    } else {
+      frag.appendChild(document.createTextNode(ch));
+    }
+  }
+  container.appendChild(frag);
+}
+
+export function createFuzzyFinder({ onOpenFile, onNotify }) {
+  const backdrop = document.getElementById('finder-backdrop');
+  const rootEl = document.getElementById('finder-root');
+  const filterBtn = document.getElementById('finder-filter-btn');
+  const input = document.getElementById('finder-input');
+  const list = document.getElementById('finder-list');
+
+  let results = [];
+  let selected = 0;
+  let mdOnly = true;
+  let timer = null;
+  let seq = 0;
+
+  function updateSelection() {
+    Array.from(list.children).forEach((el, idx) => {
+      el.classList.toggle('is-selected', idx === selected);
+    });
+  }
+
+  function render(query) {
+    list.innerHTML = '';
+    if (!results.length) {
+      const empty = document.createElement('li');
+      empty.className = 'picker-item is-dim';
+      empty.textContent = 'No matching files';
+      list.appendChild(empty);
+      return;
+    }
+    results.forEach((item, idx) => {
+      const li = document.createElement('li');
+      li.className = `picker-item${idx === selected ? ' is-selected' : ''}${item.kind === 'other' ? ' is-dim' : ''}`;
+      li.setAttribute('role', 'option');
+
+      const labelEl = document.createElement('span');
+      appendHighlighted(labelEl, item.rel, query);
+      li.appendChild(labelEl);
+
+      if (item.kind === 'image') {
+        const tag = document.createElement('span');
+        tag.className = 'picker-tag';
+        tag.textContent = 'image';
+        li.appendChild(tag);
+      } else if (item.kind === 'other') {
+        const tag = document.createElement('span');
+        tag.className = 'picker-tag';
+        tag.textContent = 'binary';
+        li.appendChild(tag);
+      }
+
+      li.addEventListener('mouseenter', () => {
+        selected = idx;
+        updateSelection();
+      });
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        activate(item);
+      });
+      list.appendChild(li);
+    });
+  }
+
+  async function runSearch() {
+    const mySeq = ++seq;
+    const q = input.value.trim();
+    try {
+      const data = await findFiles(q, !mdOnly);
+      if (mySeq !== seq) return;
+      rootEl.textContent = data.truncated ? `${data.root} (5000+ cap)` : data.root;
+      rootEl.title = data.root;
+      results = data.results || [];
+      selected = 0;
+      render(q);
+    } catch (err) {
+      if (mySeq === seq) onNotify?.(err.message || 'Search failed');
+    }
+  }
+
+  function activate(item) {
+    if (!item) return;
+    if (item.kind === 'other') {
+      onNotify?.('Unsupported binary file type');
+      return;
+    }
+    close();
+    onOpenFile?.(item.path, false);
+  }
+
+  function open() {
+    backdrop.hidden = false;
+    filterBtn.textContent = mdOnly ? '.md' : 'all';
+    input.value = '';
+    selected = 0;
+    runSearch();
+    setTimeout(() => input.focus(), 0);
+  }
+
+  function close() {
+    clearTimeout(timer);
+    backdrop.hidden = true;
+  }
+
+  function isOpen() {
+    return !backdrop.hidden;
+  }
+
+  filterBtn.addEventListener('click', () => {
+    mdOnly = !mdOnly;
+    filterBtn.textContent = mdOnly ? '.md' : 'all';
+    runSearch();
+    input.focus();
+  });
+
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(runSearch, 35);
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (results.length) {
+        selected = (selected + 1) % results.length;
+        updateSelection();
+        list.children[selected]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (results.length) {
+        selected = (selected - 1 + results.length) % results.length;
+        updateSelection();
+        list.children[selected]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      activate(results[selected]);
     }
   });
 

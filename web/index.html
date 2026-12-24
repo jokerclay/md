@@ -98,6 +98,26 @@
     </div>
   </div>
 
+  <!-- Fuzzy file finder (built-in fd + fzf, Ctrl/Cmd+P or :find) -->
+  <div class="picker-backdrop" id="finder-backdrop" hidden>
+    <div class="picker" role="dialog" aria-modal="true" aria-label="Find file">
+      <div class="picker-header">
+        <span class="picker-dir" id="finder-root"></span>
+        <button class="picker-filter-btn" id="finder-filter-btn" title="Toggle Markdown only / All files">.md</button>
+      </div>
+      <input
+        type="text"
+        class="picker-input"
+        id="finder-input"
+        placeholder="Fuzzy find files…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <ul class="picker-list" id="finder-list" role="listbox"></ul>
+      <div class="picker-footer">↑↓ navigate · Enter open · Esc close</div>
+    </div>
+  </div>
+
   <!-- Minimalist file picker -->
   <div class="picker-backdrop" id="picker-backdrop" hidden>
     <div class="picker" role="dialog" aria-modal="true" aria-label="Open file">

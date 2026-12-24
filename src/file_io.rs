@@ -6,19 +6,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct DocState {
     pub file_path: Option<PathBuf>,
     pub base_dir: PathBuf,
+    pub launch_dir: PathBuf,
     pub last_mtime_ms: Option<u64>,
 }
 
 impl DocState {
     pub fn new(file_path: Option<PathBuf>) -> io::Result<Self> {
+        let launch_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let base_dir = match &file_path {
             Some(p) => {
                 let abs = make_absolute(p)?;
                 abs.parent()
                     .map(|d| d.to_path_buf())
-                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+                    .unwrap_or_else(|| launch_dir.clone())
             }
-            None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            None => launch_dir.clone(),
         };
         let abs_file = match file_path {
             Some(p) => Some(make_absolute(&p)?),
@@ -28,6 +30,7 @@ impl DocState {
         Ok(Self {
             file_path: abs_file,
             base_dir,
+            launch_dir,
             last_mtime_ms,
         })
     }
