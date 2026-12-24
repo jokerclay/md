@@ -133,3 +133,161 @@ export function createCommandPalette(getCommands) {
 
   return { open, close, isOpen };
 }
+
+const EX_COMMANDS = [
+  { name: 'write', short: 'w', desc: 'Save file' },
+  { name: 'quit', short: 'q', desc: 'Quit' },
+  { name: 'wq', short: '', desc: 'Save and quit' },
+  { name: 'read', short: 're', desc: 'Read mode' },
+  { name: 'preview', short: 'prev', desc: 'Read mode' },
+  { name: 'edit', short: 'ed', desc: 'Edit split mode' },
+  { name: 'theme', short: 'th', desc: 'Cycle or set theme', args: ['auto', 'light', 'dark'] },
+  { name: 'font', short: 'fo', desc: 'Toggle or set font', args: ['sans', 'serif'] },
+  { name: 'focus', short: 'foc', desc: 'Toggle focus mode' },
+  { name: 'export', short: 'exp', desc: 'Export standalone HTML' },
+  // { name: 'print', short: 'pr', desc: 'Print / PDF' },
+  { name: 'copy', short: 'cop', desc: 'Copy Markdown' },
+  { name: 'palette', short: 'pal', desc: 'Open command palette' },
+  { name: 'nohlsearch', short: 'noh', desc: 'Clear search highlight' },
+];
+
+export function attachExAutocomplete() {
+  const listEl = document.getElementById('ex-suggest');
+  if (!listEl) return;
+
+  let activeInput = null;
+  let hasColonPrefix = false;
+  let matches = [];
+  let selected = -1;
+
+  function hide() {
+    listEl.hidden = true;
+    matches = [];
+    selected = -1;
+  }
+
+  function computeMatches(raw) {
+    const text = raw.replace(/^\s+/, '');
+    const spaceIdx = text.indexOf(' ');
+    if (spaceIdx === -1) {
+      const q = text.toLowerCase();
+      return EX_COMMANDS.filter(
+        (c) => c.name.startsWith(q) || (c.short && c.short.startsWith(q)) || (!q)
+      ).map((c) => ({
+        fill: c.name,
+        label: c.short ? `${c.name} (${c.short})` : c.name,
+        desc: c.desc,
+      }));
+    }
+    const cmdName = text.slice(0, spaceIdx).toLowerCase();
+    const argQ = text.slice(spaceIdx + 1).trimStart().toLowerCase();
+    const cmd = EX_COMMANDS.find((c) => c.name === cmdName || c.short === cmdName);
+    if (!cmd || !cmd.args) return [];
+    return cmd.args
+      .filter((a) => a.startsWith(argQ))
+      .map((a) => ({
+        fill: `${cmd.name} ${a}`,
+        label: `${cmd.name} ${a}`,
+        desc: cmd.desc,
+      }));
+  }
+
+  function render() {
+    if (!matches.length) {
+      hide();
+      return;
+    }
+    listEl.innerHTML = '';
+    matches.forEach((m, idx) => {
+      const li = document.createElement('li');
+      li.className = `ex-suggest-item${idx === selected ? ' is-selected' : ''}`;
+      li.setAttribute('role', 'option');
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = m.label;
+      const descSpan = document.createElement('span');
+      descSpan.className = 'ex-suggest-desc';
+      descSpan.textContent = m.desc;
+      li.appendChild(nameSpan);
+      li.appendChild(descSpan);
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        if (!activeInput) return;
+        activeInput.value = m.fill;
+        activeInput.focus();
+        selected = idx;
+        render();
+      });
+      listEl.appendChild(li);
+    });
+    listEl.hidden = false;
+  }
+
+  function isExInput(el) {
+    if (!(el instanceof HTMLInputElement)) return false;
+    if (el.id === 'read-ex-input') {
+      hasColonPrefix = false;
+      return true;
+    }
+    const panel = el.closest('.cm-vim-panel');
+    if (panel && panel.textContent?.trimStart().startsWith(':')) {
+      hasColonPrefix = true;
+      return true;
+    }
+    return false;
+  }
+
+  function updateFromInput(el) {
+    activeInput = el;
+    matches = computeMatches(el.value);
+    selected = -1;
+    render();
+  }
+
+  document.addEventListener('focusin', (e) => {
+    if (isExInput(e.target)) {
+      updateFromInput(e.target);
+    }
+  });
+
+  document.addEventListener('focusout', (e) => {
+    if (e.target === activeInput) {
+      setTimeout(hide, 120);
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (isExInput(e.target)) {
+      updateFromInput(e.target);
+    }
+  });
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!activeInput || document.activeElement !== activeInput || !isExInput(activeInput)) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        hide();
+        return;
+      }
+      if (!matches.length) return;
+
+      if (e.key === 'Tab' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selected === -1) {
+          selected = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? matches.length - 1 : 0;
+        } else {
+          const dir = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1;
+          selected = (selected + dir + matches.length) % matches.length;
+        }
+        activeInput.value = matches[selected].fill;
+        render();
+        const item = listEl.children[selected];
+        item?.scrollIntoView({ block: 'nearest' });
+      }
+    },
+    true
+  );
+}

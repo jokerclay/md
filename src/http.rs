@@ -273,6 +273,11 @@ fn handle_put_doc(stream: &mut TcpStream, ctx: &ServerContext, body: &[u8]) -> s
             } else {
                 state.base_dir.join(candidate)
             };
+            if target.exists() && !force {
+                let suggested = next_available_name(&target);
+                let json = format!(r#"{{"exists":true,"suggested":{}}}"#, json_string(&suggested));
+                return write_json(stream, "409 Conflict", &json);
+            }
             state.base_dir = target
                 .parent()
                 .map(|p| p.to_path_buf())
@@ -313,6 +318,26 @@ fn handle_put_doc(stream: &mut TcpStream, ctx: &ServerContext, body: &[u8]) -> s
             write_json(stream, "500 Internal Server Error", &json)
         }
     }
+}
+
+fn next_available_name(target: &std::path::Path) -> String {
+    let parent = target.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "note".to_string());
+    let ext = target
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+
+    for n in 1..=9999 {
+        let candidate_name = format!("{}-{}{}", stem, n, ext);
+        if !parent.join(&candidate_name).exists() {
+            return candidate_name;
+        }
+    }
+    format!("{}-new{}", stem, ext)
 }
 
 fn check_token(headers: &HashMap<String, String>, query: &str, expected: &str) -> bool {

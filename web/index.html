@@ -8,7 +8,7 @@
   <title>md</title>
   <link rel="stylesheet" href="/styles/tokens.css" />
   <link rel="stylesheet" href="/styles/app.css" />
-  <link rel="stylesheet" href="/styles/print.css" media="print" />
+  <!-- <link rel="stylesheet" href="/styles/print.css" media="print" /> -->
 </head>
 <body data-mode="edit" data-font="sans">
   <!-- Minimalist fading HUD -->
@@ -61,6 +61,22 @@
       />
       <ul class="palette-list" id="palette-list" role="listbox"></ul>
     </div>
+  </div>
+
+  <!-- Shared floating Ex autocomplete list (above either Edit or Read Ex bar) -->
+  <ul class="ex-suggest" id="ex-suggest" role="listbox" hidden></ul>
+
+  <!-- Read mode floating Ex bar (matches Vim Ex bar style) -->
+  <div class="read-ex-bar" id="read-ex-bar" hidden>
+    <span class="read-ex-prefix">:</span>
+    <input
+      type="text"
+      class="read-ex-input"
+      id="read-ex-input"
+      autocomplete="off"
+      spellcheck="false"
+      aria-label="Ex command"
+    />
   </div>
 
   <!-- Whisper-quiet toast -->

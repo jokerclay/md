@@ -1,7 +1,7 @@
 import { fetchConfig, fetchDoc, saveDoc, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
 import { createEditor } from './editor.js';
 import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
-import { showToast, renderOutline, createCommandPalette } from './ui.js';
+import { showToast, renderOutline, createCommandPalette, attachExAutocomplete } from './ui.js';
 
 const PREF_KEY = 'md_edit_prefs_v1';
 
@@ -117,14 +117,22 @@ function updatePreviewSync(cmState) {
   if (state.mode !== 'edit' || !cmState) return;
   const readerHost = document.getElementById('reader-host');
   const previewPane = document.getElementById('pane-preview');
-  const sel = cmState.selection.main;
-  const startLine = cmState.doc.lineAt(sel.from).number;
-  const endLine = cmState.doc.lineAt(sel.to).number;
+  const ranges = cmState.selection.ranges;
+  let minFrom = ranges[0].from;
+  let maxTo = ranges[0].to;
+  let hasSelection = false;
+  for (const r of ranges) {
+    if (r.from < minFrom) minFrom = r.from;
+    if (r.to > maxTo) maxTo = r.to;
+    if (!r.empty) hasSelection = true;
+  }
+  const startLine = cmState.doc.lineAt(minFrom).number;
+  const endLine = cmState.doc.lineAt(maxTo).number;
   // Guard against proportional scroll sync bouncing back to the left pane
   syncLock = 'left';
   clearTimeout(syncLockTimer);
   syncLockTimer = setTimeout(() => { syncLock = null; }, 80);
-  syncPreviewHighlight(readerHost, startLine, endLine, !sel.empty, previewPane);
+  syncPreviewHighlight(readerHost, startLine, endLine, hasSelection, previewPane);
 }
 
 function refreshPreview(immediate = false) {
@@ -236,12 +244,12 @@ async function handleSaveAndQuit() {
   }
 }
 
-async function handleSave({ force = false } = {}) {
+async function handleSave({ force = false, saveAsOverride = '' } = {}) {
   if (!editor) return false;
   const content = editor.getValue();
-  let saveAs = '';
+  let saveAs = saveAsOverride;
 
-  if (!state.hasPath) {
+  if (!state.hasPath && !saveAs) {
     const entered = window.prompt('Save file as:', state.name || 'note.md');
     if (!entered) return false;
     saveAs = entered.trim();
@@ -269,6 +277,21 @@ async function handleSave({ force = false } = {}) {
     updateHud();
     showToast('Saved');
     return true;
+  }
+
+  if (res.status === 409 && res.data.exists) {
+    const suggested = res.data.suggested || 'note-1.md';
+    const overwrite = window.confirm(
+      `"${saveAs}" already exists.\nOK to overwrite, or Cancel to save as "${suggested}".`
+    );
+    if (overwrite) {
+      return handleSave({ force: true, saveAsOverride: saveAs });
+    }
+    const nextName = window.prompt('Save file as:', suggested);
+    if (nextName && nextName.trim()) {
+      return handleSave({ saveAsOverride: nextName.trim() });
+    }
+    return false;
   }
 
   if (res.status === 409 && res.data.conflict) {
@@ -350,10 +373,10 @@ function handleExCommand(name, arg) {
       exportStandaloneHtml(state.name, editor.getValue());
       showToast('Exported HTML');
       break;
-    case 'print':
-      if (state.mode !== 'read') setMode('read');
-      setTimeout(() => window.print(), 80);
-      break;
+    // case 'print':
+    //   if (state.mode !== 'read') setMode('read');
+    //   setTimeout(() => window.print(), 80);
+    //   break;
     case 'copy':
       navigator.clipboard.writeText(editor.getValue()).then(() => showToast('Copied Markdown'));
       break;
@@ -383,14 +406,14 @@ function getCommands() {
         showToast('Exported HTML');
       },
     },
-    {
-      label: 'Print / Save as PDF',
-      hint: 'Ctrl/Cmd+P',
-      run: () => {
-        if (state.mode !== 'read') setMode('read');
-        setTimeout(() => window.print(), 80);
-      },
-    },
+    // {
+    //   label: 'Print / Save as PDF',
+    //   hint: 'Ctrl/Cmd+P',
+    //   run: () => {
+    //     if (state.mode !== 'read') setMode('read');
+    //     setTimeout(() => window.print(), 80);
+    //   },
+    // },
     {
       label: 'Copy Markdown',
       hint: '',
@@ -404,6 +427,7 @@ function getCommands() {
 
 async function init() {
   const palette = createCommandPalette(getCommands);
+  attachExAutocomplete();
 
   let serverCfg = { hasFile: false };
   let docData;
@@ -499,6 +523,78 @@ async function init() {
     setMode(state.mode === 'read' ? 'edit' : 'read');
   });
 
+  const readExBar = document.getElementById('read-ex-bar');
+  const readExInput = document.getElementById('read-ex-input');
+
+  function openReadEx() {
+    if (!readExBar || !readExInput) return;
+    readExBar.hidden = false;
+    readExInput.value = '';
+    setTimeout(() => readExInput.focus(), 0);
+  }
+
+  function closeReadEx() {
+    if (!readExBar) return;
+    readExBar.hidden = true;
+    readExInput.value = '';
+  }
+
+  function runReadEx(raw) {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const parts = trimmed.split(/\s+/);
+    let cmd = parts[0];
+    const arg = (parts[1] || '').toLowerCase();
+    const force = cmd.endsWith('!');
+    if (force) cmd = cmd.slice(0, -1);
+
+    if (cmd === 'w' || cmd === 'write') {
+      handleSave();
+    } else if (cmd === 'q' || cmd === 'quit') {
+      handleQuit(force);
+    } else if (cmd === 'wq') {
+      handleSaveAndQuit();
+    } else if (cmd === 'e' || cmd === 'ed' || cmd === 'edit') {
+      handleExCommand('edit', arg);
+    } else if (cmd === 're' || cmd === 'read' || cmd === 'prev' || cmd === 'preview') {
+      handleExCommand('read', arg);
+    } else if (cmd === 'th' || cmd === 'theme') {
+      handleExCommand('theme', arg);
+    } else if (cmd === 'fo' || cmd === 'font') {
+      handleExCommand('font', arg);
+    } else if (cmd === 'foc' || cmd === 'focus') {
+      handleExCommand('focus', arg);
+    } else if (cmd === 'exp' || cmd === 'export') {
+      handleExCommand('export', arg);
+    // } else if (cmd === 'pr' || cmd === 'print') {
+    //   handleExCommand('print', arg);
+    } else if (cmd === 'cop' || cmd === 'copy') {
+      handleExCommand('copy', arg);
+    } else if (cmd === 'pal' || cmd === 'palette') {
+      handleExCommand('palette', arg);
+    } else {
+      showToast(`Unknown command: :${trimmed}`, 1800);
+    }
+  }
+
+  readExInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeReadEx();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      const val = readExInput.value;
+      closeReadEx();
+      runReadEx(val);
+    }
+  });
+
+  // Vim navigation inside Read mode (j/k, gg/G, Ctrl+d/u, :)
+  let pendingG = false;
+  let pendingGTimer = null;
+
   window.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 's') {
@@ -513,6 +609,46 @@ async function init() {
     } else if (mod && e.key === '\\') {
       e.preventDefault();
       toggleFocus();
+    } else if (
+      state.mode === 'read' &&
+      state.vim &&
+      !palette.isOpen() &&
+      readExBar?.hidden &&
+      !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+    ) {
+      const half = Math.max(200, window.innerHeight * 0.45);
+      if (e.key === 'j' && !mod && !e.altKey) {
+        e.preventDefault();
+        window.scrollBy({ top: 96, behavior: 'auto' });
+      } else if (e.key === 'k' && !mod && !e.altKey) {
+        e.preventDefault();
+        window.scrollBy({ top: -96, behavior: 'auto' });
+      } else if ((e.key === 'd' && e.ctrlKey) || (e.key === 'd' && !mod && !e.altKey)) {
+        e.preventDefault();
+        window.scrollBy({ top: half, behavior: 'auto' });
+      } else if ((e.key === 'u' && e.ctrlKey) || (e.key === 'u' && !mod && !e.altKey)) {
+        e.preventDefault();
+        window.scrollBy({ top: -half, behavior: 'auto' });
+      } else if (e.key === 'G' && !mod && !e.altKey) {
+        e.preventDefault();
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+      } else if (e.key === 'g' && !mod && !e.altKey) {
+        e.preventDefault();
+        if (pendingG) {
+          pendingG = false;
+          clearTimeout(pendingGTimer);
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        } else {
+          pendingG = true;
+          clearTimeout(pendingGTimer);
+          pendingGTimer = setTimeout(() => { pendingG = false; }, 600);
+        }
+      } else if (e.key === ':' && !mod && !e.altKey) {
+        e.preventDefault();
+        openReadEx();
+      } else if (e.key === 'Escape') {
+        pendingG = false;
+      }
     }
   });
 

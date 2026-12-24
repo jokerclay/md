@@ -129,7 +129,7 @@ function ensureExCommands() {
   Vim.defineEx('font', 'fo', (_cm, params) => vimCallbacks.onCommand('font', argOf(params)));
   Vim.defineEx('focus', 'foc', () => vimCallbacks.onCommand('focus'));
   Vim.defineEx('export', 'exp', () => vimCallbacks.onCommand('export'));
-  Vim.defineEx('print', 'pr', () => vimCallbacks.onCommand('print'));
+  // Vim.defineEx('print', 'pr', () => vimCallbacks.onCommand('print'));
   Vim.defineEx('copy', 'cop', () => vimCallbacks.onCommand('copy'));
   Vim.defineEx('palette', 'pal', () => vimCallbacks.onCommand('palette'));
   Vim.defineEx('nohlsearch', 'noh', () => {
@@ -286,6 +286,7 @@ export function createEditor({
   const state = EditorState.create({
     doc: initialDoc,
     extensions: [
+      EditorState.allowMultipleSelections.of(true),
       vimCompartment.of(initialVim ? vimExtensionSet : []),
       yankFlashField,
       history(),
