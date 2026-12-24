@@ -1,0 +1,14 @@
+[package]
+name = "md"
+version = "0.1.0"
+edition = "2026"
+description = "Self-contained minimalist single-binary web Markdown editor"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

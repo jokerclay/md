@@ -1,0 +1,5 @@
+/target/
+/md.conf
+*.tmp
+.DS_Store
+Thumbs.db

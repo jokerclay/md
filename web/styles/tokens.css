@@ -1,0 +1,75 @@
+:root {
+  /* Typography: modern sans-serif default (cool & restrained) */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua",
+    "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code",
+    "Fira Code", Menlo, Consolas, monospace;
+
+  --font-body: var(--font-sans);
+  --text-size: 16px;
+  --line-height: 1.75;
+  --measure: 720px;
+
+  /* Light theme: crisp cool paper */
+  --bg: #FAFAFA;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: rgba(24, 24, 27, 0.04);
+  --fg: #18181B;
+  --fg-muted: #52525B;
+  --fg-faint: #8E8E93;
+  --fg-ghost: rgba(24, 24, 27, 0.24);
+  --border: rgba(24, 24, 27, 0.08);
+  --border-strong: rgba(24, 24, 27, 0.16);
+  --accent: #2F5D8A;
+  --accent-soft: rgba(47, 93, 138, 0.10);
+  --danger: #B42318;
+  --selection: rgba(47, 93, 138, 0.22);
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --code-bg: rgba(24, 24, 27, 0.045);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141416;
+    --bg-elevated: #1C1C1F;
+    --bg-subtle: rgba(255, 255, 255, 0.05);
+    --fg: #E4E4E7;
+    --fg-muted: #A1A1AA;
+    --fg-faint: #71717A;
+    --fg-ghost: rgba(255, 255, 255, 0.24);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --accent: #6A9BC7;
+    --accent-soft: rgba(106, 155, 199, 0.14);
+    --danger: #F97066;
+    --selection: rgba(106, 155, 199, 0.30);
+    --shadow: 0 16px 44px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+    --code-bg: rgba(255, 255, 255, 0.06);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #141416;
+  --bg-elevated: #1C1C1F;
+  --bg-subtle: rgba(255, 255, 255, 0.05);
+  --fg: #E4E4E7;
+  --fg-muted: #A1A1AA;
+  --fg-faint: #71717A;
+  --fg-ghost: rgba(255, 255, 255, 0.24);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --accent: #6A9BC7;
+  --accent-soft: rgba(106, 155, 199, 0.14);
+  --danger: #F97066;
+  --selection: rgba(106, 155, 199, 0.30);
+  --shadow: 0 16px 44px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --code-bg: rgba(255, 255, 255, 0.06);
+}
+
+body[data-font="serif"] {
+  --font-body: var(--font-serif);
+}

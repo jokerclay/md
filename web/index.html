@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="md-token" content="__MD_TOKEN__" />
+  <title>md</title>
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/app.css" />
+  <link rel="stylesheet" href="/styles/print.css" media="print" />
+</head>
+<body data-mode="edit" data-font="sans">
+  <!-- Minimalist fading HUD -->
+  <header class="hud" id="hud" aria-label="Editor controls">
+    <div class="hud-left">
+      <button class="hud-title" id="btn-file" title="File info / Command palette (Ctrl/Cmd+K)">
+        <span class="dirty-dot" id="dirty-dot" hidden></span>
+        <span class="file-name" id="file-name">Untitled.md</span>
+      </button>
+    </div>
+    <div class="hud-right">
+      <span class="vim-badge" id="vim-badge" hidden title="Vim mode">N</span>
+      <span class="word-stat" id="word-stat" title="Characters / Words"></span>
+      <button class="hud-btn" id="btn-mode" title="Toggle Edit / Read mode (Ctrl/Cmd+E)">
+        <span id="mode-label">Edit</span>
+      </button>
+      <button class="hud-btn" id="btn-palette" title="Command palette (Ctrl/Cmd+K)" aria-label="Command palette">
+        <kbd>⌘K</kbd>
+      </button>
+    </div>
+  </header>
+
+  <!-- Subtle edge outline ticks -->
+  <nav class="outline-rail" id="outline-rail" aria-label="Document outline">
+    <div class="outline-ticks" id="outline-ticks"></div>
+    <div class="outline-popover" id="outline-popover"></div>
+  </nav>
+
+  <!-- Edit (split) / Read (centered) surface -->
+  <main class="canvas" id="canvas">
+    <section class="pane pane-editor" id="pane-editor" aria-label="Markdown source">
+      <div class="editor-host" id="editor-host"></div>
+    </section>
+    <div class="split-divider" id="split-divider" aria-hidden="true"></div>
+    <section class="pane pane-preview" id="pane-preview" aria-label="Rendered preview">
+      <article class="reader-host prose" id="reader-host"></article>
+    </section>
+  </main>
+
+  <!-- Minimal command palette -->
+  <div class="palette-backdrop" id="palette-backdrop" hidden>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input
+        type="text"
+        class="palette-input"
+        id="palette-input"
+        placeholder="Type a command…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <ul class="palette-list" id="palette-list" role="listbox"></ul>
+    </div>
+  </div>
+
+  <!-- Whisper-quiet toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/third_party/codemirror.bundle.js"></script>
+  <script src="/third_party/marked.min.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

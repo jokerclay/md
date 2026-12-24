@@ -1,0 +1,555 @@
+import { fetchConfig, fetchDoc, saveDoc, sendPing, sendBye, quitServer, extractOutline, countText } from './api.js';
+import { createEditor } from './editor.js';
+import { renderReading, syncPreviewHighlight, exportStandaloneHtml } from './reader.js';
+import { showToast, renderOutline, createCommandPalette } from './ui.js';
+
+const PREF_KEY = 'md_edit_prefs_v1';
+
+const state = {
+  mode: 'edit', // 'edit' (split) | 'read' (centered)
+  name: 'Untitled.md',
+  path: '',
+  hasPath: false,
+  mtimeMs: null,
+  savedContent: '',
+  dirty: false,
+  focusMode: false,
+  vim: false,
+  debug: false,
+  vimSubMode: 'normal',
+  theme: 'auto', // 'auto' | 'light' | 'dark'
+  font: 'sans', // 'sans' | 'serif'
+  fontSize: 16,
+  width: 720,
+  scrolloff: 0.30,
+  outline: [],
+};
+
+let editor = null;
+let typingTimer = null;
+let renderTimer = null;
+let syncLock = null;
+let syncLockTimer = null;
+
+function loadPrefs(serverCfg) {
+  state.debug = Boolean(serverCfg && serverCfg.debug);
+  if (serverCfg && serverCfg.hasFile) {
+    // md.conf is the single source of truth when present
+    if (serverCfg.theme) state.theme = serverCfg.theme;
+    if (serverCfg.font) state.font = serverCfg.font;
+    if (serverCfg.mode) state.mode = serverCfg.mode;
+    if (typeof serverCfg.vim === 'boolean') state.vim = serverCfg.vim;
+    if (typeof serverCfg.focus === 'boolean') state.focusMode = serverCfg.focus;
+    if (typeof serverCfg.fontSize === 'number') state.fontSize = serverCfg.fontSize;
+    if (typeof serverCfg.width === 'number') state.width = serverCfg.width;
+    if (typeof serverCfg.scrolloff === 'number') state.scrolloff = serverCfg.scrolloff;
+  } else {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
+      if (raw.theme) state.theme = raw.theme;
+      if (raw.font) state.font = raw.font;
+      if (typeof raw.vim === 'boolean') state.vim = raw.vim;
+    } catch {
+      // ignore
+    }
+  }
+  applyPrefs();
+}
+
+function savePrefs() {
+  try {
+    localStorage.setItem(
+      PREF_KEY,
+      JSON.stringify({ theme: state.theme, font: state.font, vim: state.vim })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function applyPrefs() {
+  const root = document.documentElement;
+  if (state.theme === 'auto') {
+    root.removeAttribute('data-theme');
+  } else {
+    root.setAttribute('data-theme', state.theme);
+  }
+  root.style.setProperty('--text-size', `${state.fontSize}px`);
+  root.style.setProperty('--measure', `${state.width}px`);
+  document.body.setAttribute('data-mode', state.mode);
+  document.body.setAttribute('data-font', state.font);
+  document.body.classList.toggle('is-focus', state.focusMode);
+  document.body.classList.toggle('is-vim', state.vim);
+  updateVimBadge();
+}
+
+function updateVimBadge() {
+  const badge = document.getElementById('vim-badge');
+  if (!badge) return;
+  if (!state.vim) {
+    badge.hidden = true;
+    return;
+  }
+  const map = { normal: 'N', insert: 'I', visual: 'V', replace: 'R' };
+  const letter = map[state.vimSubMode] || 'N';
+  badge.hidden = false;
+  badge.textContent = letter;
+  badge.setAttribute('data-vim-mode', state.vimSubMode || 'normal');
+}
+
+function draftKey() {
+  return `md_draft:${state.path || 'untitled'}`;
+}
+
+function updateHud() {
+  document.getElementById('file-name').textContent = state.name;
+  document.title = `${state.dirty ? '• ' : ''}${state.name}`;
+  document.getElementById('dirty-dot').hidden = !state.dirty;
+  document.getElementById('mode-label').textContent = state.mode === 'read' ? 'Read' : 'Edit';
+
+  if (editor) {
+    const { words, chars } = countText(editor.getValue());
+    document.getElementById('word-stat').textContent = `${words} words · ${chars} chars`;
+  }
+}
+
+function updatePreviewSync(cmState) {
+  if (state.mode !== 'edit' || !cmState) return;
+  const readerHost = document.getElementById('reader-host');
+  const previewPane = document.getElementById('pane-preview');
+  const sel = cmState.selection.main;
+  const startLine = cmState.doc.lineAt(sel.from).number;
+  const endLine = cmState.doc.lineAt(sel.to).number;
+  // Guard against proportional scroll sync bouncing back to the left pane
+  syncLock = 'left';
+  clearTimeout(syncLockTimer);
+  syncLockTimer = setTimeout(() => { syncLock = null; }, 80);
+  syncPreviewHighlight(readerHost, startLine, endLine, !sel.empty, previewPane);
+}
+
+function refreshPreview(immediate = false) {
+  const readerHost = document.getElementById('reader-host');
+  if (!editor || !readerHost) return;
+  const run = () => {
+    renderReading(readerHost, editor.getValue());
+    if (state.mode === 'edit') {
+      updatePreviewSync(editor.view.state);
+    }
+  };
+  clearTimeout(renderTimer);
+  if (immediate) {
+    run();
+  } else {
+    renderTimer = setTimeout(run, 40);
+  }
+}
+
+function updateOutline(cursorPos = 0) {
+  if (!editor) return;
+  const text = editor.getValue();
+  state.outline = extractOutline(text);
+  let activeIdx = 0;
+  for (let i = 0; i < state.outline.length; i++) {
+    if (state.outline[i].pos <= cursorPos) {
+      activeIdx = i;
+    }
+  }
+  renderOutline(state.outline, activeIdx, (item, idx) => {
+    const target = document.getElementById(`md-h-${idx}`);
+    if (state.mode === 'read') {
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      editor.jumpTo(item.pos);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+}
+
+function setMode(nextMode) {
+  state.mode = nextMode;
+  document.body.setAttribute('data-mode', nextMode);
+  refreshPreview(true);
+  if (nextMode === 'edit' && editor) {
+    editor.view.focus();
+  }
+  updateHud();
+}
+
+function keepCursorComfortable() {
+  if (state.mode !== 'edit' || !editor) return;
+  const pane = document.getElementById('pane-editor');
+  if (!pane) return;
+  const head = editor.view.state.selection.main.head;
+  const coords = editor.view.coordsAtPos(head);
+  if (!coords) return;
+
+  const rect = pane.getBoundingClientRect();
+  // Generous scrolloff band: in Vim keep cursor near the visual middle band
+  const marginRatio = state.vim ? state.scrolloff : Math.min(state.scrolloff, 0.16);
+  const topBound = rect.top + Math.max(96, rect.height * marginRatio);
+  const bottomBound = rect.bottom - Math.max(96, rect.height * marginRatio);
+
+  if (coords.top < topBound) {
+    pane.scrollTop += coords.top - topBound;
+  } else if (coords.bottom > bottomBound) {
+    pane.scrollTop += coords.bottom - bottomBound;
+  }
+}
+
+function setupScrollSync() {
+  const left = document.getElementById('pane-editor');
+  const right = document.getElementById('pane-preview');
+  if (!left || !right) return;
+
+  const sync = (source, target, tag) => {
+    if (state.mode !== 'edit') return;
+    if (syncLock && syncLock !== tag) return;
+    syncLock = tag;
+    clearTimeout(syncLockTimer);
+    syncLockTimer = setTimeout(() => { syncLock = null; }, 60);
+
+    const maxSrc = source.scrollHeight - source.clientHeight;
+    const maxDst = target.scrollHeight - target.clientHeight;
+    if (maxSrc <= 0 || maxDst <= 0) return;
+    target.scrollTop = (source.scrollTop / maxSrc) * maxDst;
+  };
+
+  left.addEventListener('scroll', () => sync(left, right, 'left'), { passive: true });
+  right.addEventListener('scroll', () => sync(right, left, 'right'), { passive: true });
+}
+
+async function handleQuit(force = false) {
+  if (state.dirty && !force) {
+    showToast('Unsaved changes — use :w, :wq, or :q!', 2400);
+    return;
+  }
+  state.dirty = false;
+  showToast('Closed');
+  await quitServer();
+  window.close();
+}
+
+async function handleSaveAndQuit() {
+  const saved = await handleSave();
+  if (saved) {
+    await handleQuit(true);
+  }
+}
+
+async function handleSave({ force = false } = {}) {
+  if (!editor) return false;
+  const content = editor.getValue();
+  let saveAs = '';
+
+  if (!state.hasPath) {
+    const entered = window.prompt('Save file as:', state.name || 'note.md');
+    if (!entered) return false;
+    saveAs = entered.trim();
+  }
+
+  const res = await saveDoc({
+    content,
+    expectedMtimeMs: state.mtimeMs,
+    force,
+    saveAs,
+  });
+
+  if (res.ok && res.data.ok) {
+    state.savedContent = content;
+    state.dirty = false;
+    state.mtimeMs = res.data.mtimeMs ?? state.mtimeMs;
+    if (res.data.name) state.name = res.data.name;
+    if (res.data.path) state.path = res.data.path;
+    if (res.data.hasPath) state.hasPath = true;
+    try {
+      localStorage.removeItem(draftKey());
+    } catch {
+      // ignore
+    }
+    updateHud();
+    showToast('Saved');
+    return true;
+  }
+
+  if (res.status === 409 && res.data.conflict) {
+    const overwrite = window.confirm('File changed on disk. Overwrite it with your version?');
+    if (overwrite) {
+      return handleSave({ force: true });
+    }
+    return false;
+  }
+
+  showToast(`Save failed${res.data?.error ? `: ${res.data.error}` : ''}`, 2800);
+  return false;
+}
+
+function cycleTheme() {
+  const order = ['auto', 'light', 'dark'];
+  state.theme = order[(order.indexOf(state.theme) + 1) % order.length];
+  applyPrefs();
+  savePrefs();
+  showToast(`Theme: ${state.theme}`);
+}
+
+function toggleFont() {
+  state.font = state.font === 'sans' ? 'serif' : 'sans';
+  applyPrefs();
+  savePrefs();
+  showToast(`Font: ${state.font === 'sans' ? 'Sans-serif' : 'Serif'}`);
+}
+
+function toggleFocus() {
+  state.focusMode = !state.focusMode;
+  applyPrefs();
+  showToast(state.focusMode ? 'Focus mode on' : 'Focus mode off');
+}
+
+function toggleVim() {
+  state.vim = !state.vim;
+  state.vimSubMode = 'normal';
+  applyPrefs();
+  savePrefs();
+  editor?.setVimMode(state.vim);
+  showToast(state.vim ? 'Vim mode on' : 'Vim mode off');
+}
+
+function handleExCommand(name, arg) {
+  switch (name) {
+    case 'read':
+      setMode('read');
+      showToast('Read mode');
+      break;
+    case 'edit':
+      setMode('edit');
+      showToast('Edit mode');
+      break;
+    case 'theme':
+      if (['auto', 'light', 'dark'].includes(arg)) {
+        state.theme = arg;
+        applyPrefs();
+        savePrefs();
+        showToast(`Theme: ${state.theme}`);
+      } else {
+        cycleTheme();
+      }
+      break;
+    case 'font':
+      if (['sans', 'serif'].includes(arg)) {
+        state.font = arg;
+        applyPrefs();
+        savePrefs();
+        showToast(`Font: ${state.font === 'sans' ? 'Sans-serif' : 'Serif'}`);
+      } else {
+        toggleFont();
+      }
+      break;
+    case 'focus':
+      toggleFocus();
+      break;
+    case 'export':
+      exportStandaloneHtml(state.name, editor.getValue());
+      showToast('Exported HTML');
+      break;
+    case 'print':
+      if (state.mode !== 'read') setMode('read');
+      setTimeout(() => window.print(), 80);
+      break;
+    case 'copy':
+      navigator.clipboard.writeText(editor.getValue()).then(() => showToast('Copied Markdown'));
+      break;
+    case 'palette':
+      window.dispatchEvent(new CustomEvent('md:open-palette'));
+      break;
+    case 'noh':
+      showToast('Highlight cleared', 1200);
+      break;
+  }
+}
+
+function getCommands() {
+  return [
+    { label: 'Save', hint: 'Ctrl/Cmd+S', run: () => handleSave() },
+    { label: 'Mode: Edit (Split)', hint: 'Ctrl/Cmd+E', run: () => setMode('edit') },
+    { label: 'Mode: Read', hint: 'Ctrl/Cmd+E', run: () => setMode('read') },
+    { label: `Vim Mode: ${state.vim ? 'Off' : 'On'}`, hint: state.vim ? 'Active' : 'Off', run: () => toggleVim() },
+    { label: 'Toggle Focus Mode', hint: 'Ctrl/Cmd+\\', run: () => toggleFocus() },
+    { label: `Theme: cycle (now ${state.theme})`, hint: 'Auto / Light / Dark', run: () => cycleTheme() },
+    { label: `Font: switch to ${state.font === 'sans' ? 'Serif' : 'Sans-serif'}`, hint: '', run: () => toggleFont() },
+    {
+      label: 'Export standalone HTML',
+      hint: '.html',
+      run: () => {
+        exportStandaloneHtml(state.name, editor.getValue());
+        showToast('Exported HTML');
+      },
+    },
+    {
+      label: 'Print / Save as PDF',
+      hint: 'Ctrl/Cmd+P',
+      run: () => {
+        if (state.mode !== 'read') setMode('read');
+        setTimeout(() => window.print(), 80);
+      },
+    },
+    {
+      label: 'Copy Markdown',
+      hint: '',
+      run: async () => {
+        await navigator.clipboard.writeText(editor.getValue());
+        showToast('Copied Markdown');
+      },
+    },
+  ];
+}
+
+async function init() {
+  const palette = createCommandPalette(getCommands);
+
+  let serverCfg = { hasFile: false };
+  let docData;
+  try {
+    [serverCfg, docData] = await Promise.all([fetchConfig(), fetchDoc()]);
+  } catch (err) {
+    showToast(err.message, 3500);
+    docData = { content: '', name: 'Untitled.md', path: '', hasPath: false, mtimeMs: null };
+  }
+  loadPrefs(serverCfg);
+
+  state.name = docData.name || 'Untitled.md';
+  state.path = docData.path || '';
+  state.hasPath = Boolean(docData.hasPath);
+  state.mtimeMs = docData.mtimeMs ?? null;
+  state.savedContent = docData.content || '';
+
+  let initialContent = state.savedContent;
+  try {
+    const draft = localStorage.getItem(draftKey());
+    if (draft !== null && draft !== state.savedContent) {
+      if (window.confirm('Recover unsaved local draft?')) {
+        initialContent = draft;
+      } else {
+        localStorage.removeItem(draftKey());
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  state.dirty = initialContent !== state.savedContent;
+
+  window.addEventListener('md:open-palette', () => palette.open());
+
+  editor = createEditor({
+    container: document.getElementById('editor-host'),
+    initialDoc: initialContent,
+    initialVim: state.vim,
+    debug: state.debug,
+    onSave: () => handleSave(),
+    onQuit: (force) => handleQuit(force),
+    onSaveAndQuit: () => handleSaveAndQuit(),
+    onCommand: (name, arg) => handleExCommand(name, arg),
+    onVimModeChange: (subMode) => {
+      state.vimSubMode = subMode || 'normal';
+      updateVimBadge();
+    },
+    onDocChange: (text) => {
+      state.dirty = text !== state.savedContent;
+      document.body.classList.add('is-typing');
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => {
+        document.body.classList.remove('is-typing');
+      }, 900);
+      try {
+        if (state.dirty) {
+          localStorage.setItem(draftKey(), text);
+        } else {
+          localStorage.removeItem(draftKey());
+        }
+      } catch {
+        // ignore
+      }
+      refreshPreview(false);
+      updateHud();
+    },
+    onSelectionChange: (cmState) => {
+      updateOutline(cmState.selection.main.head);
+      requestAnimationFrame(() => {
+        keepCursorComfortable();
+        updatePreviewSync(cmState);
+      });
+    },
+  });
+
+  setupScrollSync();
+  refreshPreview(true);
+  updateHud();
+  updateOutline(0);
+
+  window.addEventListener(
+    'mousemove',
+    () => {
+      document.body.classList.remove('is-typing');
+    },
+    { passive: true }
+  );
+
+  document.getElementById('btn-file').addEventListener('click', () => palette.open());
+  document.getElementById('btn-palette').addEventListener('click', () => palette.open());
+  document.getElementById('btn-mode').addEventListener('click', () => {
+    setMode(state.mode === 'read' ? 'edit' : 'read');
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      handleSave();
+    } else if (mod && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      palette.isOpen() ? palette.close() : palette.open();
+    } else if (mod && e.key.toLowerCase() === 'e') {
+      e.preventDefault();
+      setMode(state.mode === 'read' ? 'edit' : 'read');
+    } else if (mod && e.key === '\\') {
+      e.preventDefault();
+      toggleFocus();
+    }
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (state.dirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  // Lifecycle sync: cancel pending exit on load/refresh, notify on close
+  let missedPings = 0;
+  let disconnectedShown = false;
+  const ping = async () => {
+    try {
+      const ok = await sendPing();
+      if (ok) {
+        missedPings = 0;
+        disconnectedShown = false;
+        return;
+      }
+      missedPings++;
+    } catch {
+      missedPings++;
+    }
+    if (missedPings >= 2 && !disconnectedShown) {
+      disconnectedShown = true;
+      showToast('Disconnected from md server — your text is still safe here', 4000);
+    }
+  };
+  ping();
+  setInterval(ping, 5000);
+  window.addEventListener('pagehide', () => {
+    sendBye();
+  });
+
+  editor.view.focus();
+}
+
+init();
