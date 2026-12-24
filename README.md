@@ -24,6 +24,18 @@ There are great Markdown editors like **Typora**, Obsidian, and others. Most of 
 
 If you already have a browser installed, why download another Chromium? `md` reuses the browser you already use—keeping the entire tool down to a ~1 MB single binary.
 
+## Assumptions
+
+- **You like to think before you generate.** Tools keep getting smarter, but knowing what you want to build—and why—is still your job.
+- **You're comfortable in a terminal** and spend much of your day there.
+- **You appreciate Vim motions.** Not required, but if they feel natural to you, you'll feel right at home.
+
+### Probably not for you if…
+
+You believe *"the giant matrix of floating point numbers in a rack of GPUs in some data center will automatically fix everything."*
+
+> LLMs amplify clarity; they don't replace it. Think clearly first—then do the rest with your LLMs.
+
 ## Usage
 
 ```powershell
